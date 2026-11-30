@@ -63,7 +63,8 @@ class StudentClient:
         on_state_changed: Callable[[str, str], None] | None = None,
         on_demo_control: Callable[[bool, str, bool], None] | None = None,
         on_demo_frame: Callable[[bytes], None] | None = None,
-        on_teacher_pointer: Callable[[str, float, float, int], None] | None = None,
+        on_teacher_pointer: Callable[[dict], None] | None = None,
+        on_draw_event: Callable[[dict], None] | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         self.config = config
@@ -73,6 +74,7 @@ class StudentClient:
         self.on_demo_control = on_demo_control
         self.on_demo_frame = on_demo_frame
         self.on_teacher_pointer = on_teacher_pointer
+        self.on_draw_event = on_draw_event
         self._loop = loop
 
         self.client_id = self._load_or_create_client_id(config_path.parent / "client_id.txt")
@@ -331,6 +333,7 @@ class StudentClient:
             demo_from_this_teacher = False
             input_blocked_by_this_teacher = False
             pointer_from_this_teacher = False
+            draw_from_this_teacher = False
 
             try:
                 while self._running:
@@ -355,12 +358,11 @@ class StudentClient:
                         if ev in ("pointer_move", "pointer_click", "pointer_hide"):
                             pointer_from_this_teacher = ev != "pointer_hide"
                             if self.on_teacher_pointer:
-                                self.on_teacher_pointer(
-                                    ev,
-                                    float(inp.get("x", 0.0)),
-                                    float(inp.get("y", 0.0)),
-                                    int(inp.get("monitor", 1)),
-                                )
+                                self.on_teacher_pointer(inp)
+                        elif ev in ("draw_start", "draw_move", "draw_end", "draw_clear"):
+                            draw_from_this_teacher = ev != "draw_clear"
+                            if self.on_draw_event:
+                                self.on_draw_event(inp)
                         else:
                             if ev == "input_block":
                                 input_blocked_by_this_teacher = bool(inp.get("enabled", False))
@@ -395,7 +397,9 @@ class StudentClient:
                 if input_blocked_by_this_teacher:
                     set_local_input_blocked(False)
                 if pointer_from_this_teacher and self.on_teacher_pointer:
-                    self.on_teacher_pointer("pointer_hide", 0.0, 0.0, 1)
+                    self.on_teacher_pointer({"event": "pointer_hide"})
+                if draw_from_this_teacher and self.on_draw_event:
+                    self.on_draw_event({"event": "draw_clear"})
                 if demo_from_this_teacher and self.on_demo_control:
                     self.on_demo_control(False, "", True)
                 file_receiver.cleanup_all()

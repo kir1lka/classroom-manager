@@ -1,4 +1,4 @@
-"""Click-through transparent pink Teacher pointer cursor overlay for Student PCs."""
+"""Click-through transparent customizable Teacher pointer cursor overlay for Student PCs."""
 
 from __future__ import annotations
 
@@ -7,16 +7,25 @@ import sys
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QGuiApplication,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import QWidget
 
 from student_app.handlers.screen_capture import get_monitor_rect
 
-# Hotspot offset inside the overlay canvas so ripple rings around the tip aren't clipped
-_HOTSPOT_X = 36
-_HOTSPOT_Y = 36
-_CANVAS_W = 112
-_CANVAS_H = 112
+# Hotspot offset inside the overlay canvas so ripple rings and label badge are never clipped
+_HOTSPOT_X = 44
+_HOTSPOT_Y = 38
+_CANVAS_W = 250
+_CANVAS_H = 132
 
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
@@ -42,13 +51,12 @@ def _apply_win32_click_through(widget: QWidget) -> None:
         pass
 
 
-def _physical_to_logical(abs_x: float, abs_y: float) -> tuple[int, int]:
+def physical_to_logical(abs_x: float, abs_y: float) -> tuple[int, int]:
     """Convert Win32 physical screen pixels to Qt logical coordinates across multi-monitor DPI."""
     screens = QGuiApplication.screens()
     for scr in screens:
         dpr = float(scr.devicePixelRatio() or 1.0)
         geo = scr.geometry()
-        # Native physical bounds of this screen
         phys_left = geo.x() * dpr
         phys_top = geo.y() * dpr
         phys_w = geo.width() * dpr
@@ -64,7 +72,7 @@ def _physical_to_logical(abs_x: float, abs_y: float) -> tuple[int, int]:
 
 
 class TeacherPointerOverlay(QWidget):
-    """Independent pink Teacher cursor (slightly larger than standard Windows arrow).
+    """Independent customizable Teacher cursor (slightly larger than standard Windows arrow) with label badge.
 
     Leaves the student's native Windows cursor completely free and usable.
     """
@@ -84,19 +92,37 @@ class TeacherPointerOverlay(QWidget):
         self.setFixedSize(_CANVAS_W, _CANVAS_H)
 
         self._active = False
+        self._color = QColor("#FF2E93")
+        self._label = "Препод"
         self._ripple_start = 0.0
         self._ripple_duration = 0.38
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._on_anim_tick)
 
-    def move_pointer(self, nx: float, ny: float, monitor_index: int = 1) -> None:
+    def set_appearance(self, color: str | None = None, label: str | None = None) -> None:
+        if color:
+            c = QColor(str(color))
+            if c.isValid():
+                self._color = c
+        if label is not None:
+            self._label = str(label).strip()[:28]
+
+    def move_pointer(
+        self,
+        nx: float,
+        ny: float,
+        monitor_index: int = 1,
+        color: str | None = None,
+        label: str | None = None,
+    ) -> None:
+        self.set_appearance(color, label)
         cx = max(0.0, min(1.0, float(nx)))
         cy = max(0.0, min(1.0, float(ny)))
         mon_left, mon_top, mon_w, mon_h = get_monitor_rect(int(monitor_index))
         abs_x = mon_left + cx * max(1, mon_w - 1)
         abs_y = mon_top + cy * max(1, mon_h - 1)
-        lx, ly = _physical_to_logical(abs_x, abs_y)
+        lx, ly = physical_to_logical(abs_x, abs_y)
 
         self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
         if not self._active or not self.isVisible():
@@ -106,8 +132,15 @@ class TeacherPointerOverlay(QWidget):
             self.raise_()
         self.update()
 
-    def trigger_click_ripple(self, nx: float, ny: float, monitor_index: int = 1) -> None:
-        self.move_pointer(nx, ny, monitor_index)
+    def trigger_click_ripple(
+        self,
+        nx: float,
+        ny: float,
+        monitor_index: int = 1,
+        color: str | None = None,
+        label: str | None = None,
+    ) -> None:
+        self.move_pointer(nx, ny, monitor_index, color=color, label=label)
         self._ripple_start = time.monotonic()
         if not self._anim_timer.isActive():
             self._anim_timer.start()
@@ -134,16 +167,20 @@ class TeacherPointerOverlay(QWidget):
 
         ox = float(_HOTSPOT_X)
         oy = float(_HOTSPOT_Y)
+        base = QColor(self._color)
+        light = base.lighter(128)
+        dark = base.darker(122)
 
-        # Optional pink click ripple ring around the arrow tip
+        # Optional click ripple ring around the arrow tip in cursor color
         if self._ripple_start > 0.0:
             progress = (time.monotonic() - self._ripple_start) / self._ripple_duration
             if 0.0 <= progress < 1.0:
                 radius = 6.0 + progress * 24.0
-                alpha = int((1.0 - progress) * 210)
-                ring_pen = QPen(QColor(255, 46, 147, alpha), 3.0)
-                painter.setPen(ring_pen)
-                painter.setBrush(QColor(255, 105, 180, int(alpha * 0.25)))
+                alpha = int((1.0 - progress) * 215)
+                ring_col = QColor(base.red(), base.green(), base.blue(), alpha)
+                fill_col = QColor(light.red(), light.green(), light.blue(), int(alpha * 0.25))
+                painter.setPen(QPen(ring_col, 3.0))
+                painter.setBrush(fill_col)
                 painter.drawEllipse(QRectF(ox - radius, oy - radius, radius * 2, radius * 2))
 
         # Slightly larger than standard Windows cursor (~36 px tall, classic sharp arrow)
@@ -157,24 +194,51 @@ class TeacherPointerOverlay(QWidget):
         arrow.lineTo(QPointF(ox + 24.5, oy + 23.5))
         arrow.closeSubpath()
 
-        # Soft pink outer glow / drop shadow for visibility on both white and dark screens
+        # Soft outer shadow in darkened cursor color
         painter.save()
         painter.translate(1.5, 2.0)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(180, 15, 95, 95))
+        painter.setBrush(QColor(dark.red(), dark.green(), dark.blue(), 105))
         painter.drawPath(arrow)
         painter.restore()
 
-        # Vibrant pink gradient fill with crisp white outline
+        # Vibrant gradient fill with crisp white outline
         grad = QLinearGradient(ox, oy, ox + 22.0, oy + 36.0)
-        grad.setColorAt(0.0, QColor("#FF5FB0"))
-        grad.setColorAt(0.55, QColor("#FF2E93"))
-        grad.setColorAt(1.0, QColor("#D81B78"))
+        grad.setColorAt(0.0, light)
+        grad.setColorAt(0.55, base)
+        grad.setColorAt(1.0, dark)
 
         outline = QPen(QColor("#FFFFFF"), 2.3)
         outline.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(outline)
         painter.setBrush(grad)
         painter.drawPath(arrow)
+
+        # Label pill right underneath the cursor, styled in the same cursor color
+        if self._label:
+            font = QFont("Segoe UI", 9)
+            font.setBold(True)
+            painter.setFont(font)
+            fm = QFontMetrics(font)
+            text_w = fm.horizontalAdvance(self._label)
+            text_h = fm.height()
+
+            pad_x = 9.0
+            pad_y = 3.0
+            pill_w = min(float(_CANVAS_W - 10) - (ox + 4.0), text_w + pad_x * 2)
+            pill_h = text_h + pad_y * 2
+            pill_rect = QRectF(ox + 4.0, oy + 41.0, max(28.0, pill_w), pill_h)
+
+            pill_path = QPainterPath()
+            pill_path.addRoundedRect(pill_rect, pill_h * 0.5, pill_h * 0.5)
+
+            painter.setPen(QPen(QColor(base.red(), base.green(), base.blue(), 230), 1.6))
+            painter.setBrush(QColor(10, 14, 24, 215))
+            painter.drawPath(pill_path)
+
+            # Text in the cursor's color (slightly lightened for crisp legibility on dark pill)
+            txt_col = light if base.lightness() < 150 else base
+            painter.setPen(txt_col)
+            painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, self._label)
 
         painter.end()

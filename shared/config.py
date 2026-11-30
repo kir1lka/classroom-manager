@@ -55,6 +55,12 @@ class TeacherConfig:
     demo_fullscreen: bool = True
     demo_monitor: int = 1
     demo_title: str = ""
+    pointer_color: str = "#FF2E93"
+    pointer_label: str = "Препод"
+    draw_color: str = "#FF2E93"
+    draw_fade_seconds: float = 2.0
+    draw_width: int = 5
+    lock_message: str = "срок бана: 1000 лет"
     saved_commands: list[dict[str, str]] = field(
         default_factory=lambda: [
             {

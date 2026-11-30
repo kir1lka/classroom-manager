@@ -696,19 +696,27 @@ async def test_teacher_pointer_and_takeover_input_block(tmp_path: Path) -> None:
     server = TeacherServer(t_cfg, tmp_path / "teacher", on_client_connected=lambda _s: connected.set())
     await server.start()
 
-    pointer_events: list[tuple[str, float, float, int]] = []
+    pointer_events: list[dict] = []
+    draw_events: list[dict] = []
     got_move = asyncio.Event()
     got_click = asyncio.Event()
     got_hide = asyncio.Event()
+    got_draw_end = asyncio.Event()
 
-    def _on_pointer(ev: str, nx: float, ny: float, mon: int) -> None:
-        pointer_events.append((ev, nx, ny, mon))
+    def _on_pointer(payload: dict) -> None:
+        pointer_events.append(payload)
+        ev = payload.get("event")
         if ev == "pointer_move":
             got_move.set()
         elif ev == "pointer_click":
             got_click.set()
         elif ev == "pointer_hide":
             got_hide.set()
+
+    def _on_draw(payload: dict) -> None:
+        draw_events.append(payload)
+        if payload.get("event") == "draw_end":
+            got_draw_end.set()
 
     stu_cfg = StudentConfig(
         initialized=True,
@@ -724,6 +732,7 @@ async def test_teacher_pointer_and_takeover_input_block(tmp_path: Path) -> None:
         tmp_path / "stu" / "config.json",
         CommandRouter(),
         on_teacher_pointer=_on_pointer,
+        on_draw_event=_on_draw,
     )
     client.start()
 
@@ -731,17 +740,44 @@ async def test_teacher_pointer_and_takeover_input_block(tmp_path: Path) -> None:
         await asyncio.wait_for(connected.wait(), timeout=6.0)
         cid = next(iter(server.clients.keys()))
 
-        # 1. Pink Teacher pointer move / click / hide
-        await server.send_remote_input(cid, {"event": "pointer_move", "x": 0.4, "y": 0.6, "monitor": 1})
+        # 1. Customizable Teacher pointer move / click / hide with color & label
+        await server.send_remote_input(
+            cid,
+            {"event": "pointer_move", "x": 0.4, "y": 0.6, "monitor": 1, "color": "#0A84FF", "label": "Учитель"},
+        )
         await asyncio.wait_for(got_move.wait(), timeout=4.0)
-        await server.send_remote_input(cid, {"event": "pointer_click", "x": 0.4, "y": 0.6, "monitor": 1})
+        await server.send_remote_input(
+            cid,
+            {"event": "pointer_click", "x": 0.4, "y": 0.6, "monitor": 1, "color": "#0A84FF", "label": "Учитель"},
+        )
         await asyncio.wait_for(got_click.wait(), timeout=4.0)
         await server.send_remote_input(cid, {"event": "pointer_hide"})
         await asyncio.wait_for(got_hide.wait(), timeout=4.0)
 
-        assert any(e[0] == "pointer_move" and abs(e[1] - 0.4) < 1e-4 for e in pointer_events)
-        assert any(e[0] == "pointer_click" for e in pointer_events)
-        assert pointer_events[-1][0] == "pointer_hide"
+        assert any(
+            e.get("event") == "pointer_move"
+            and e.get("color") == "#0A84FF"
+            and e.get("label") == "Учитель"
+            for e in pointer_events
+        )
+        assert any(e.get("event") == "pointer_click" for e in pointer_events)
+        assert pointer_events[-1].get("event") == "pointer_hide"
+
+        # 1.5. On-screen drawing events (freehand + shape)
+        await server.send_remote_input(
+            cid,
+            {"event": "draw_start", "stroke_id": "s1", "tool": "freehand", "color": "#FF2E93", "width": 5, "fade": 2.0, "x": 0.2, "y": 0.2, "monitor": 1},
+        )
+        await server.send_remote_input(
+            cid,
+            {"event": "draw_move", "stroke_id": "s1", "x": 0.5, "y": 0.5, "monitor": 1},
+        )
+        await server.send_remote_input(
+            cid,
+            {"event": "draw_end", "stroke_id": "s1", "x": 0.6, "y": 0.6, "monitor": 1},
+        )
+        await asyncio.wait_for(got_draw_end.wait(), timeout=4.0)
+        assert [e.get("event") for e in draw_events] == ["draw_start", "draw_move", "draw_end"]
 
         # 2. Takeover local input block & automatic unblock on disable
         await server.send_remote_input(cid, {"event": "input_block", "enabled": True})

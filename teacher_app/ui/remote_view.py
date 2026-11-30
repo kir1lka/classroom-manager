@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from typing import Any, Callable
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QAction, QKeyEvent, QMouseEvent, QPixmap, QWheelEvent
+from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
+    QColorDialog,
     QComboBox,
+    QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
     QMenu,
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
 )
 
@@ -82,6 +86,14 @@ class RemoteScreenCanvas(QLabel):
         self._on_input = on_input
         self._control_enabled = False
         self._pointer_enabled = False
+        self._pointer_color = "#FF2E93"
+        self._pointer_label = "Препод"
+        self._draw_enabled = False
+        self._draw_tool = "freehand"
+        self._draw_color = "#FF2E93"
+        self._draw_width = 5
+        self._draw_fade = 2.0
+        self._active_stroke_id: str | None = None
         self._monitor_index = 1
         self._fast_render = True
         self._source_pixmap: QPixmap | None = None
@@ -109,19 +121,42 @@ class RemoteScreenCanvas(QLabel):
         self._control_enabled = enabled
         if enabled:
             self._pointer_enabled = False
+            self._draw_enabled = False
+            self._active_stroke_id = None
         self._refresh_cursor()
         if enabled:
             self.setFocus()
+
+    def set_pointer_appearance(self, color: str, label: str) -> None:
+        self._pointer_color = color or "#FF2E93"
+        self._pointer_label = label
 
     def set_pointer_enabled(self, enabled: bool) -> None:
         self._pointer_enabled = enabled
         if enabled:
             self._control_enabled = False
+            self._draw_enabled = False
+            self._active_stroke_id = None
             self.setFocus()
         self._refresh_cursor()
 
+    def set_draw_enabled(self, enabled: bool) -> None:
+        self._draw_enabled = enabled
+        if enabled:
+            self._control_enabled = False
+            self._pointer_enabled = False
+        else:
+            self._active_stroke_id = None
+        self._refresh_cursor()
+
+    def set_draw_options(self, tool: str, color: str, width: int, fade: float) -> None:
+        self._draw_tool = tool
+        self._draw_color = color
+        self._draw_width = int(width)
+        self._draw_fade = float(fade)
+
     def _refresh_cursor(self) -> None:
-        if self._control_enabled:
+        if self._control_enabled or self._draw_enabled:
             self.setCursor(Qt.CursorShape.CrossCursor)
         elif self._pointer_enabled:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -181,7 +216,7 @@ class RemoteScreenCanvas(QLabel):
         return None
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if not self._control_enabled and not self._pointer_enabled:
+        if not self._control_enabled and not self._pointer_enabled and not self._draw_enabled:
             return
         now = time.monotonic()
         if now - self._last_move_ts < 0.014:
@@ -189,14 +224,32 @@ class RemoteScreenCanvas(QLabel):
         coords = self._map_pos(event.position())
         if coords is not None:
             self._last_move_ts = now
-            if self._control_enabled:
+            if self._draw_enabled:
+                if self._active_stroke_id and (event.buttons() & Qt.MouseButton.LeftButton):
+                    self._on_input(
+                        {
+                            "event": "draw_move",
+                            "stroke_id": self._active_stroke_id,
+                            "x": coords[0],
+                            "y": coords[1],
+                            "monitor": self._monitor_index,
+                        }
+                    )
+            elif self._control_enabled:
                 self._on_input(
                     {"event": "mouse_move", "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
                 )
             else:
-                # Move the separate pink Teacher cursor without disturbing the student's cursor
+                # Move the separate customizable Teacher cursor without disturbing the student's cursor
                 self._on_input(
-                    {"event": "pointer_move", "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
+                    {
+                        "event": "pointer_move",
+                        "x": coords[0],
+                        "y": coords[1],
+                        "monitor": self._monitor_index,
+                        "color": self._pointer_color,
+                        "label": self._pointer_label,
+                    }
                 )
                 # While holding a mouse button (drag/select), also move the real drag point
                 if event.buttons() != Qt.MouseButton.NoButton:
@@ -206,6 +259,25 @@ class RemoteScreenCanvas(QLabel):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         self.setFocus()
+        if self._draw_enabled:
+            if event.button() == Qt.MouseButton.LeftButton:
+                coords = self._map_pos(event.position())
+                if coords is not None:
+                    self._active_stroke_id = uuid.uuid4().hex[:12]
+                    self._on_input(
+                        {
+                            "event": "draw_start",
+                            "stroke_id": self._active_stroke_id,
+                            "tool": self._draw_tool,
+                            "color": self._draw_color,
+                            "width": self._draw_width,
+                            "fade": self._draw_fade,
+                            "x": coords[0],
+                            "y": coords[1],
+                            "monitor": self._monitor_index,
+                        }
+                    )
+            return
         if self._pointer_enabled:
             coords = self._map_pos(event.position())
             btn = self._qt_button_name(event.button())
@@ -216,6 +288,8 @@ class RemoteScreenCanvas(QLabel):
                         "x": coords[0],
                         "y": coords[1],
                         "monitor": self._monitor_index,
+                        "color": self._pointer_color,
+                        "label": self._pointer_label,
                     }
                 )
                 if btn:
@@ -246,6 +320,20 @@ class RemoteScreenCanvas(QLabel):
             )
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._draw_enabled:
+            if self._active_stroke_id and event.button() == Qt.MouseButton.LeftButton:
+                coords = self._map_pos(event.position()) or (0.0, 0.0)
+                self._on_input(
+                    {
+                        "event": "draw_end",
+                        "stroke_id": self._active_stroke_id,
+                        "x": coords[0],
+                        "y": coords[1],
+                        "monitor": self._monitor_index,
+                    }
+                )
+                self._active_stroke_id = None
+            return
         if not self._control_enabled and not self._pointer_enabled:
             return
         coords = self._map_pos(event.position())
@@ -392,17 +480,30 @@ class RemoteControlDialog(LiquidDialog):
         self.takeover_btn.toggled.connect(self._toggle_takeover)
         bar.addWidget(self.takeover_btn)
 
-        # Separate pink Teacher pointer overlay (student keeps their normal Windows cursor)
+        # Separate customizable Teacher pointer overlay (student keeps their normal Windows cursor)
+        ptr_col = self.server.config.pointer_color or "#FF2E93"
         self.pointer_btn = QPushButton("Показать на ПК")
         self.pointer_btn.setCheckable(True)
-        self.pointer_btn.setIcon(make_icon("cast", "#FF5FB0", 15))
+        self.pointer_btn.setIcon(make_icon("cast", ptr_col, 15))
         self.pointer_btn.setIconSize(QSize(15, 15))
         self.pointer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pointer_btn.setToolTip(
-            "Розовый курсор преподавателя + клики, скролл и клавиатура (базовый курсор ученика остаётся свободным)"
+            "Курсор преподавателя с подписью + клики, скролл и клавиатура (базовый курсор ученика остаётся свободным)"
         )
         self.pointer_btn.toggled.connect(self._toggle_pointer)
         bar.addWidget(self.pointer_btn)
+
+        # On-screen drawing / annotation mode with smooth tail-fade
+        self.draw_btn = QPushButton("Рисовать")
+        self.draw_btn.setCheckable(True)
+        self.draw_btn.setIcon(make_icon("bolt", "#FF9F0A", 15))
+        self.draw_btn.setIconSize(QSize(15, 15))
+        self.draw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.draw_btn.setToolTip(
+            "Рисовать поверх экрана ученика (линия плавно исчезает с конца, квадраты/круги/стрелки)"
+        )
+        self.draw_btn.toggled.connect(self._toggle_draw)
+        bar.addWidget(self.draw_btn)
 
         # Compact Monitor selector
         self.monitor_combo = QComboBox()
@@ -449,7 +550,11 @@ class RemoteControlDialog(LiquidDialog):
         lock_btn.setIconSize(QSize(15, 15))
         lock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         lock_btn.clicked.connect(
-            lambda: asyncio.create_task(self.server.lock_screen(self.client_id, "срок бана: 1000 лет"))
+            lambda: asyncio.create_task(
+                self.server.lock_screen(
+                    self.client_id, self.server.config.lock_message or "срок бана: 1000 лет"
+                )
+            )
         )
 
         unlock_btn = QPushButton("Разблок")
@@ -473,9 +578,79 @@ class RemoteControlDialog(LiquidDialog):
         bar.addWidget(power_btn)
         layout.addWidget(hud_frame)
 
+        # Collapsible Drawing Toolbar (shown only while Drawing mode is active)
+        self._draw_color = self.server.config.draw_color or "#FF2E93"
+        self.draw_bar_frame = GlassFrame(variant="bar", radius=14)
+        dbar = QHBoxLayout(self.draw_bar_frame)
+        dbar.setContentsMargins(14, 7, 14, 7)
+        dbar.setSpacing(8)
+
+        dbar.addWidget(QLabel("Инструмент:"))
+        self.draw_tool_combo = QComboBox()
+        self.draw_tool_combo.addItem("Карандаш (плавный хвост)", "freehand")
+        self.draw_tool_combo.addItem("Стрелка", "arrow")
+        self.draw_tool_combo.addItem("Прямоугольник", "rect")
+        self.draw_tool_combo.addItem("Круг / Овал", "ellipse")
+        self.draw_tool_combo.addItem("Прямая линия", "line")
+        self.draw_tool_combo.currentIndexChanged.connect(self._sync_draw_options)
+        dbar.addWidget(self.draw_tool_combo)
+
+        self.draw_color_btn = QPushButton("Цвет")
+        self.draw_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.draw_color_btn.setFixedHeight(30)
+        self.draw_color_btn.clicked.connect(self._pick_draw_color)
+        dbar.addWidget(self.draw_color_btn)
+
+        for hex_col in ("#FF2E93", "#FF453A", "#FF9F0A", "#30D158", "#0A84FF", "#FFFFFF"):
+            sw = QPushButton()
+            sw.setFixedSize(20, 20)
+            sw.setCursor(Qt.CursorShape.PointingHandCursor)
+            sw.setToolTip(hex_col)
+            sw.setStyleSheet(
+                f"QPushButton {{ background: {hex_col}; border: 2px solid rgba(255,255,255,0.65); "
+                "border-radius: 10px; padding: 0px; }}"
+            )
+            sw.clicked.connect(lambda _c=False, c=hex_col: self._set_draw_color(c))
+            dbar.addWidget(sw)
+
+        dbar.addSpacing(4)
+        dbar.addWidget(QLabel("Толщина:"))
+        self.draw_width_spin = QSpinBox()
+        self.draw_width_spin.setRange(2, 16)
+        self.draw_width_spin.setSuffix(" px")
+        self.draw_width_spin.setValue(int(self.server.config.draw_width))
+        self.draw_width_spin.valueChanged.connect(self._sync_draw_options)
+        dbar.addWidget(self.draw_width_spin)
+
+        dbar.addWidget(QLabel("Исчезает за:"))
+        self.draw_fade_spin = QDoubleSpinBox()
+        self.draw_fade_spin.setRange(0.5, 15.0)
+        self.draw_fade_spin.setSingleStep(0.5)
+        self.draw_fade_spin.setSuffix(" с")
+        self.draw_fade_spin.setValue(float(self.server.config.draw_fade_seconds))
+        self.draw_fade_spin.valueChanged.connect(self._sync_draw_options)
+        dbar.addWidget(self.draw_fade_spin)
+
+        dbar.addStretch()
+        clear_draw_btn = QPushButton("Очистить")
+        clear_draw_btn.setIcon(make_icon("trash", tokens.danger, 14))
+        clear_draw_btn.setIconSize(QSize(14, 14))
+        clear_draw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_draw_btn.clicked.connect(lambda: self._send_input({"event": "draw_clear"}))
+        dbar.addWidget(clear_draw_btn)
+
+        self.draw_bar_frame.setVisible(False)
+        layout.addWidget(self.draw_bar_frame)
+
         # Deep rounded viewport canvas
         self.canvas = RemoteScreenCanvas(self._send_input)
         self.canvas.set_monitor_index(int(self.monitor_combo.currentData() or 1))
+        self.canvas.set_pointer_appearance(
+            self.server.config.pointer_color or "#FF2E93",
+            self.server.config.pointer_label,
+        )
+        self._refresh_draw_color_btn()
+        self._sync_draw_options()
         layout.addWidget(self.canvas, stretch=1)
 
         # Subtle telemetry footer
@@ -514,10 +689,14 @@ class RemoteControlDialog(LiquidDialog):
             mode_str = "ПЕРЕХВАТ УПРАВЛЕНИЯ (мышь и клавиатура ученика заблокированы)"
         elif control_active:
             mode_str = "Ввод мыши и клавиатуры АКТИВЕН (совместно с учеником)"
+        elif self.draw_btn.isChecked():
+            mode_str = (
+                f"РИСОВАНИЕ НА ЭКРАНЕ (линия плавно исчезает с конца за {self.draw_fade_spin.value():.1f} с)"
+            )
         elif self.pointer_btn.isChecked():
-            mode_str = "ПОКАЗ + УПРАВЛЕНИЕ (розовый курсор преподавателя • клики/клавиатура работают • курсор ученика свободен)"
+            mode_str = "ПОКАЗ + УПРАВЛЕНИЕ (курсор преподавателя • клики/клавиатура работают • курсор ученика свободен)"
         else:
-            mode_str = "Режим наблюдения (включите «Управление», «Взять на себя» или «Показать на ПК»)"
+            mode_str = "Режим наблюдения (включите «Управление», «Взять на себя», «Показать на ПК» или «Рисовать»)"
         self.info_label.setText(
             f"ПК: {self._session.hostname}  •  Пользователь: {self._session.username}  •  "
             f"IP: {self._session.ip}  •  Мониторов: {self._monitor_count}  •  {mode_str}"
@@ -561,6 +740,8 @@ class RemoteControlDialog(LiquidDialog):
     def _toggle_control(self, checked: bool) -> None:
         if checked and self.pointer_btn.isChecked():
             self.pointer_btn.setChecked(False)
+        if checked and self.draw_btn.isChecked():
+            self.draw_btn.setChecked(False)
         if not checked and self.takeover_btn.isChecked():
             self.takeover_btn.setChecked(False)
 
@@ -581,6 +762,8 @@ class RemoteControlDialog(LiquidDialog):
         if checked:
             if self.pointer_btn.isChecked():
                 self.pointer_btn.setChecked(False)
+            if self.draw_btn.isChecked():
+                self.draw_btn.setChecked(False)
             if not self.control_btn.isChecked():
                 self.control_btn.setChecked(True)
             self.takeover_btn.setText("Взято на себя")
@@ -597,26 +780,87 @@ class RemoteControlDialog(LiquidDialog):
         self._update_footer_label(self.control_btn.isChecked())
 
     def _toggle_pointer(self, checked: bool) -> None:
+        ptr_col = self.server.config.pointer_color or "#FF2E93"
+        c = QColor(ptr_col)
+        txt = "#000000" if c.lightness() > 165 else "#FFFFFF"
         if checked:
             if self.takeover_btn.isChecked():
                 self.takeover_btn.setChecked(False)
             if self.control_btn.isChecked():
                 self.control_btn.setChecked(False)
+            if self.draw_btn.isChecked():
+                self.draw_btn.setChecked(False)
+            self.canvas.set_pointer_appearance(ptr_col, self.server.config.pointer_label)
             self.canvas.set_pointer_enabled(True)
             self.pointer_btn.setText("Показ на ПК: ВКЛ")
             self.pointer_btn.setStyleSheet(
-                "QPushButton { background-color: #FF2E93; color: #FFFFFF; "
-                "border: 1px solid #FF69B4; font-weight: 700; }"
-                "QPushButton:hover { background-color: #E62282; }"
+                f"QPushButton {{ background-color: {ptr_col}; color: {txt}; "
+                f"border: 1px solid {c.lighter(120).name()}; font-weight: 700; }}"
             )
-            self.pointer_btn.setIcon(make_icon("cast", "#FFFFFF", 15))
+            self.pointer_btn.setIcon(make_icon("cast", txt, 15))
         else:
             self.canvas.set_pointer_enabled(False)
             self.pointer_btn.setText("Показать на ПК")
             self.pointer_btn.setStyleSheet("")
-            self.pointer_btn.setIcon(make_icon("cast", "#FF5FB0", 15))
+            self.pointer_btn.setIcon(make_icon("cast", ptr_col, 15))
             self._send_input({"event": "pointer_hide"})
         self._update_footer_label(self.control_btn.isChecked())
+
+    def _toggle_draw(self, checked: bool) -> None:
+        if checked:
+            if self.takeover_btn.isChecked():
+                self.takeover_btn.setChecked(False)
+            if self.control_btn.isChecked():
+                self.control_btn.setChecked(False)
+            if self.pointer_btn.isChecked():
+                self.pointer_btn.setChecked(False)
+            self._sync_draw_options()
+            self.canvas.set_draw_enabled(True)
+            self.draw_bar_frame.setVisible(True)
+            self.draw_btn.setText("Рисовать: ВКЛ")
+            self.draw_btn.setProperty("accent", "warning")
+            self.draw_btn.setIcon(make_icon("bolt", "#FFFFFF", 15))
+        else:
+            self.canvas.set_draw_enabled(False)
+            self.draw_bar_frame.setVisible(False)
+            self.draw_btn.setText("Рисовать")
+            self.draw_btn.setProperty("accent", "")
+            self.draw_btn.setIcon(make_icon("bolt", "#FF9F0A", 15))
+        self.draw_btn.style().unpolish(self.draw_btn)
+        self.draw_btn.style().polish(self.draw_btn)
+        self._update_footer_label(self.control_btn.isChecked())
+
+    def _refresh_draw_color_btn(self) -> None:
+        c = QColor(self._draw_color)
+        txt = "#000000" if c.lightness() > 165 else "#FFFFFF"
+        self.draw_color_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {self._draw_color}; color: {txt}; "
+            "border: 1px solid rgba(255,255,255,0.45); border-radius: 8px; "
+            "padding: 3px 10px; font-weight: 700; }}"
+        )
+
+    def _set_draw_color(self, hex_col: str) -> None:
+        self._draw_color = hex_col
+        self._refresh_draw_color_btn()
+        self._sync_draw_options()
+
+    def _pick_draw_color(self) -> None:
+        chosen = QColorDialog.getColor(QColor(self._draw_color), self, "Цвет рисования")
+        if chosen.isValid():
+            self._draw_color = chosen.name()
+            self._refresh_draw_color_btn()
+            self._sync_draw_options()
+
+    def _sync_draw_options(self) -> None:
+        tool = str(self.draw_tool_combo.currentData() or "freehand")
+        self.canvas.set_draw_options(
+            tool=tool,
+            color=self._draw_color,
+            width=self.draw_width_spin.value(),
+            fade=self.draw_fade_spin.value(),
+        )
+        if self.draw_btn.isChecked():
+            self._update_footer_label(self.control_btn.isChecked())
 
     def _send_input(self, payload: dict[str, Any]) -> None:
         asyncio.create_task(self.server.send_remote_input(self.client_id, payload))
@@ -639,6 +883,8 @@ class RemoteControlDialog(LiquidDialog):
             self._send_input({"event": "input_block", "enabled": False})
         if self.pointer_btn.isChecked():
             self._send_input({"event": "pointer_hide"})
+        if self.draw_btn.isChecked():
+            self._send_input({"event": "draw_clear"})
         mode = ScreenMode.THUMB if self.server.config.thumb_fps > 0 else ScreenMode.OFF
         mon_idx = int(
             self.monitor_combo.currentData() if self.monitor_combo.currentData() is not None else 1

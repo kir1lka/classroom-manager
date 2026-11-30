@@ -15,6 +15,7 @@ from student_app.handlers.router import CommandRouter
 from student_app.network.client import StudentClient
 from student_app.ui.demo_overlay import DemoViewerOverlay
 from student_app.ui.dialogs import StudentPasswordPrompt, StudentSettingsDialog
+from student_app.ui.draw_overlay import StudentDrawOverlay
 from student_app.ui.hotkey import Win32GlobalHotkey
 from student_app.ui.lock_overlay import ScreenLockOverlay
 from student_app.ui.teacher_pointer import TeacherPointerOverlay
@@ -33,7 +34,8 @@ class StudentSignals(QObject):
     show_message = Signal(str, str)
     demo_control = Signal(bool, str, bool)
     demo_frame = Signal(bytes)
-    teacher_pointer = Signal(str, float, float, int)
+    teacher_pointer = Signal(object)
+    draw_event = Signal(object)
     hotkey_triggered = Signal()
 
 
@@ -62,11 +64,13 @@ class StudentTrayAgent(QObject):
         self.signals.demo_control.connect(self._on_demo_control)
         self.signals.demo_frame.connect(self._on_demo_frame)
         self.signals.teacher_pointer.connect(self._on_teacher_pointer)
+        self.signals.draw_event.connect(self._on_draw_event)
         self.signals.hotkey_triggered.connect(self._open_protected_settings)
 
         self.lock_overlay = ScreenLockOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
         self.demo_overlay = DemoViewerOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
         self.pointer_overlay = TeacherPointerOverlay()
+        self.draw_overlay = StudentDrawOverlay()
 
         self.router = CommandRouter(
             on_lock_screen=self.signals.lock_screen.emit,
@@ -81,6 +85,7 @@ class StudentTrayAgent(QObject):
             on_demo_control=self.signals.demo_control.emit,
             on_demo_frame=self.signals.demo_frame.emit,
             on_teacher_pointer=self.signals.teacher_pointer.emit,
+            on_draw_event=self.signals.draw_event.emit,
             loop=self._loop,
         )
 
@@ -151,13 +156,25 @@ class StudentTrayAgent(QObject):
     def _on_demo_frame(self, jpeg_bytes: bytes) -> None:
         self.demo_overlay.update_frame(jpeg_bytes)
 
-    def _on_teacher_pointer(self, action: str, nx: float, ny: float, monitor: int) -> None:
+    def _on_teacher_pointer(self, payload: object) -> None:
+        if not isinstance(payload, dict):
+            return
+        action = str(payload.get("event", ""))
+        nx = float(payload.get("x", 0.0))
+        ny = float(payload.get("y", 0.0))
+        monitor = int(payload.get("monitor", 1))
+        color = payload.get("color")
+        label = payload.get("label")
         if action == "pointer_move":
-            self.pointer_overlay.move_pointer(nx, ny, monitor)
+            self.pointer_overlay.move_pointer(nx, ny, monitor, color=color, label=label)
         elif action == "pointer_click":
-            self.pointer_overlay.trigger_click_ripple(nx, ny, monitor)
+            self.pointer_overlay.trigger_click_ripple(nx, ny, monitor, color=color, label=label)
         else:
             self.pointer_overlay.hide_pointer()
+
+    def _on_draw_event(self, payload: object) -> None:
+        if isinstance(payload, dict):
+            self.draw_overlay.handle_event(payload)
 
     def _on_show_message(self, title: str, text: str) -> None:
         box = QMessageBox()
@@ -199,6 +216,7 @@ class StudentTrayAgent(QObject):
                     self.router.screen_locked = False
                     set_local_input_blocked(False)
                     self.pointer_overlay.hide_pointer()
+                    self.draw_overlay.clear_all()
                     self.lock_overlay.unlock()
                     self.demo_overlay.stop_demo()
                     return
@@ -231,6 +249,7 @@ class StudentTrayAgent(QObject):
     async def _shutdown(self) -> None:
         set_local_input_blocked(False)
         self.pointer_overlay.hide_pointer()
+        self.draw_overlay.clear_all()
         self.lock_overlay.unlock()
         self.demo_overlay.stop_demo()
         self.hotkey.unregister()

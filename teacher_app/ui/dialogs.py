@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -555,6 +558,82 @@ class TeacherSettingsDialog(LiquidDialog):
         stream_v.addLayout(stream_row)
         layout.addWidget(stream_card)
 
+        # Card 2.5: Teacher Pointer, Drawing & Lock Screen Text
+        custom_card = GlassFrame(variant="card", radius=16)
+        custom_v = QVBoxLayout(custom_card)
+        custom_v.setContentsMargins(18, 15, 18, 16)
+        custom_v.setSpacing(10)
+        custom_v.addLayout(_make_card_header("remote", "Курсор преподавателя, рисование и бан"))
+
+        custom_form = QFormLayout()
+        custom_form.setHorizontalSpacing(14)
+        custom_form.setVerticalSpacing(9)
+        custom_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self._pointer_color = config.pointer_color or "#FF2E93"
+        self._draw_color = config.draw_color or "#FF2E93"
+
+        ptr_row = QHBoxLayout()
+        ptr_row.setSpacing(6)
+        self.ptr_color_btn = QPushButton("Цвет")
+        self.ptr_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ptr_color_btn.setFixedHeight(32)
+        self.ptr_color_btn.clicked.connect(self._pick_pointer_color)
+        ptr_row.addWidget(self.ptr_color_btn)
+
+        for hex_col in ("#FF2E93", "#0A84FF", "#30D158", "#FF9F0A", "#BF5AF2", "#FF453A"):
+            sw = QPushButton()
+            sw.setFixedSize(22, 22)
+            sw.setCursor(Qt.CursorShape.PointingHandCursor)
+            sw.setToolTip(hex_col)
+            sw.setStyleSheet(
+                f"QPushButton {{ background: {hex_col}; border: 2px solid rgba(255,255,255,0.65); "
+                "border-radius: 11px; padding: 0px; }}"
+            )
+            sw.clicked.connect(lambda _c=False, c=hex_col: self._set_pointer_color(c))
+            ptr_row.addWidget(sw)
+
+        self.pointer_label_edit = QLineEdit(config.pointer_label)
+        self.pointer_label_edit.setPlaceholderText("Надпись под курсором (например: Препод)")
+        self.pointer_label_edit.setMaxLength(28)
+        ptr_row.addWidget(self.pointer_label_edit, stretch=1)
+
+        draw_row = QHBoxLayout()
+        draw_row.setSpacing(8)
+        self.draw_color_btn = QPushButton("Цвет линии")
+        self.draw_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.draw_color_btn.setFixedHeight(32)
+        self.draw_color_btn.clicked.connect(self._pick_draw_color)
+
+        self.draw_fade_spin = QDoubleSpinBox()
+        self.draw_fade_spin.setRange(0.5, 15.0)
+        self.draw_fade_spin.setSingleStep(0.5)
+        self.draw_fade_spin.setSuffix(" с")
+        self.draw_fade_spin.setValue(float(config.draw_fade_seconds))
+        self.draw_fade_spin.setToolTip("Через сколько секунд линия плавно исчезает с конца")
+
+        self.draw_width_spin = QSpinBox()
+        self.draw_width_spin.setRange(2, 16)
+        self.draw_width_spin.setSuffix(" px")
+        self.draw_width_spin.setValue(int(config.draw_width))
+
+        draw_row.addWidget(self.draw_color_btn)
+        draw_row.addWidget(QLabel("Исчезновение:"))
+        draw_row.addWidget(self.draw_fade_spin, stretch=1)
+        draw_row.addWidget(QLabel("Толщина:"))
+        draw_row.addWidget(self.draw_width_spin, stretch=1)
+
+        self.lock_msg_edit = QLineEdit(config.lock_message or "срок бана: 1000 лет")
+        self.lock_msg_edit.setPlaceholderText("Например: Внимание на доску! или срок бана: 1000 лет")
+
+        custom_form.addRow("Курсор и подпись:", ptr_row)
+        custom_form.addRow("Рисование на ПК:", draw_row)
+        custom_form.addRow("Текст блокировки:", self.lock_msg_edit)
+        custom_v.addLayout(custom_form)
+        layout.addWidget(custom_card)
+
+        self._refresh_color_buttons()
+
         # Card 3: Teacher Password Change (Optional & Compact)
         pwd_card = GlassFrame(variant="card", radius=16)
         pwd_v = QVBoxLayout(pwd_card)
@@ -613,6 +692,36 @@ class TeacherSettingsDialog(LiquidDialog):
         btn_row.addWidget(save_btn)
         layout.addLayout(btn_row)
 
+    def _refresh_color_buttons(self) -> None:
+        for btn, hex_col, label in (
+            (self.ptr_color_btn, self._pointer_color, "Цвет"),
+            (self.draw_color_btn, self._draw_color, "Цвет линии"),
+        ):
+            c = QColor(hex_col)
+            txt = "#000000" if c.lightness() > 165 else "#FFFFFF"
+            btn.setText(f"{label} ({hex_col.upper()})")
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: {hex_col}; color: {txt}; "
+                "border: 1px solid rgba(255,255,255,0.4); border-radius: 9px; "
+                "padding: 4px 10px; font-weight: 700; }}"
+            )
+
+    def _set_pointer_color(self, hex_col: str) -> None:
+        self._pointer_color = hex_col
+        self._refresh_color_buttons()
+
+    def _pick_pointer_color(self) -> None:
+        chosen = QColorDialog.getColor(QColor(self._pointer_color), self, "Цвет курсора преподавателя")
+        if chosen.isValid():
+            self._pointer_color = chosen.name()
+            self._refresh_color_buttons()
+
+    def _pick_draw_color(self) -> None:
+        chosen = QColorDialog.getColor(QColor(self._draw_color), self, "Цвет рисования на экране")
+        if chosen.isValid():
+            self._draw_color = chosen.name()
+            self._refresh_color_buttons()
+
     def _toggle_pwd_fields(self, visible: bool, btn: QPushButton) -> None:
         mode = QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
         self.cur_pwd.setEchoMode(mode)
@@ -661,6 +770,12 @@ class TeacherSettingsDialog(LiquidDialog):
         self.config.thumb_fps = self.thumb_fps_spin.value()
         self.config.live_fps = self.live_fps_spin.value()
         self.config.remember_login = self.remember_check.isChecked()
+        self.config.pointer_color = self._pointer_color
+        self.config.pointer_label = self.pointer_label_edit.text().strip()
+        self.config.draw_color = self._draw_color
+        self.config.draw_fade_seconds = float(self.draw_fade_spin.value())
+        self.config.draw_width = int(self.draw_width_spin.value())
+        self.config.lock_message = self.lock_msg_edit.text().strip() or "срок бана: 1000 лет"
         self.accept()
 
 

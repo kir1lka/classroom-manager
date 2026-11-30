@@ -2310,7 +2310,7 @@ class TeacherMainWindow(QMainWindow):
         elif action == "demo_config":
             self._open_demo_settings_dialog(preselected_ids=[client_id])
         elif action == "lock":
-            _spawn_task(self.server.lock_screen(client_id, "срок бана: 1000 лет"))
+            _spawn_task(self.server.lock_screen(client_id, self.config.lock_message or "срок бана: 1000 лет"))
         elif action == "unlock":
             _spawn_task(self.server.unlock_screen(client_id))
         elif action == "send_file":
@@ -2350,7 +2350,7 @@ class TeacherMainWindow(QMainWindow):
     async def _broadcast_lock(self, lock: bool) -> None:
         for cid in list(self._active_clients().keys()):
             if lock:
-                await self.server.lock_screen(cid, "срок бана: 1000 лет")
+                await self.server.lock_screen(cid, self.config.lock_message or "срок бана: 1000 лет")
             else:
                 await self.server.unlock_screen(cid)
 
