@@ -32,7 +32,7 @@ from shared.security import (
     get_peer_cert_fingerprint,
 )
 from student_app.handlers.file_transfer import FileTransferReceiver
-from student_app.handlers.remote_input import handle_remote_input
+from student_app.handlers.remote_input import handle_remote_input, set_local_input_blocked
 from student_app.handlers.router import CommandRouter
 from student_app.handlers.screen_capture import capture_screen_jpeg, list_monitors
 from student_app.handlers.system_ops import get_active_window_title, get_screen_resolution
@@ -63,6 +63,7 @@ class StudentClient:
         on_state_changed: Callable[[str, str], None] | None = None,
         on_demo_control: Callable[[bool, str, bool], None] | None = None,
         on_demo_frame: Callable[[bytes], None] | None = None,
+        on_teacher_pointer: Callable[[str, float, float, int], None] | None = None,
         loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         self.config = config
@@ -71,6 +72,7 @@ class StudentClient:
         self.on_state_changed = on_state_changed
         self.on_demo_control = on_demo_control
         self.on_demo_frame = on_demo_frame
+        self.on_teacher_pointer = on_teacher_pointer
         self._loop = loop
 
         self.client_id = self._load_or_create_client_id(config_path.parent / "client_id.txt")
@@ -327,6 +329,8 @@ class StudentClient:
             stream_task = asyncio.create_task(self._screen_stream_loop(writer, write_lock, stream_state))
             file_receiver = FileTransferReceiver()
             demo_from_this_teacher = False
+            input_blocked_by_this_teacher = False
+            pointer_from_this_teacher = False
 
             try:
                 while self._running:
@@ -347,7 +351,20 @@ class StudentClient:
                         stream_state.event.set()
                     elif mtype == MessageType.REMOTE_INPUT:
                         inp = decode_json(data)
-                        await asyncio.to_thread(handle_remote_input, inp)
+                        ev = str(inp.get("event", ""))
+                        if ev in ("pointer_move", "pointer_click", "pointer_hide"):
+                            pointer_from_this_teacher = ev != "pointer_hide"
+                            if self.on_teacher_pointer:
+                                self.on_teacher_pointer(
+                                    ev,
+                                    float(inp.get("x", 0.0)),
+                                    float(inp.get("y", 0.0)),
+                                    int(inp.get("monitor", 1)),
+                                )
+                        else:
+                            if ev == "input_block":
+                                input_blocked_by_this_teacher = bool(inp.get("enabled", False))
+                            await asyncio.to_thread(handle_remote_input, inp)
                     elif mtype == MessageType.FILE_START:
                         meta = decode_json(data)
                         err = await asyncio.to_thread(file_receiver.start_transfer, meta)
@@ -375,6 +392,10 @@ class StudentClient:
                         if self.on_demo_frame:
                             self.on_demo_frame(data)
             finally:
+                if input_blocked_by_this_teacher:
+                    set_local_input_blocked(False)
+                if pointer_from_this_teacher and self.on_teacher_pointer:
+                    self.on_teacher_pointer("pointer_hide", 0.0, 0.0, 1)
                 if demo_from_this_teacher and self.on_demo_control:
                     self.on_demo_control(False, "", True)
                 file_receiver.cleanup_all()

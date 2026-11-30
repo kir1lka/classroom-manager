@@ -10,12 +10,14 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from shared.config import StudentConfig, save_config
+from student_app.handlers.remote_input import set_local_input_blocked
 from student_app.handlers.router import CommandRouter
 from student_app.network.client import StudentClient
 from student_app.ui.demo_overlay import DemoViewerOverlay
 from student_app.ui.dialogs import StudentPasswordPrompt, StudentSettingsDialog
 from student_app.ui.hotkey import Win32GlobalHotkey
 from student_app.ui.lock_overlay import ScreenLockOverlay
+from student_app.ui.teacher_pointer import TeacherPointerOverlay
 from teacher_app.ui.theme import (
     apply_window_chrome,
     make_app_icon,
@@ -31,6 +33,7 @@ class StudentSignals(QObject):
     show_message = Signal(str, str)
     demo_control = Signal(bool, str, bool)
     demo_frame = Signal(bytes)
+    teacher_pointer = Signal(str, float, float, int)
     hotkey_triggered = Signal()
 
 
@@ -58,10 +61,12 @@ class StudentTrayAgent(QObject):
         self.signals.show_message.connect(self._on_show_message)
         self.signals.demo_control.connect(self._on_demo_control)
         self.signals.demo_frame.connect(self._on_demo_frame)
+        self.signals.teacher_pointer.connect(self._on_teacher_pointer)
         self.signals.hotkey_triggered.connect(self._open_protected_settings)
 
         self.lock_overlay = ScreenLockOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
         self.demo_overlay = DemoViewerOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
+        self.pointer_overlay = TeacherPointerOverlay()
 
         self.router = CommandRouter(
             on_lock_screen=self.signals.lock_screen.emit,
@@ -75,6 +80,7 @@ class StudentTrayAgent(QObject):
             on_state_changed=self.signals.state_changed.emit,
             on_demo_control=self.signals.demo_control.emit,
             on_demo_frame=self.signals.demo_frame.emit,
+            on_teacher_pointer=self.signals.teacher_pointer.emit,
             loop=self._loop,
         )
 
@@ -145,6 +151,14 @@ class StudentTrayAgent(QObject):
     def _on_demo_frame(self, jpeg_bytes: bytes) -> None:
         self.demo_overlay.update_frame(jpeg_bytes)
 
+    def _on_teacher_pointer(self, action: str, nx: float, ny: float, monitor: int) -> None:
+        if action == "pointer_move":
+            self.pointer_overlay.move_pointer(nx, ny, monitor)
+        elif action == "pointer_click":
+            self.pointer_overlay.trigger_click_ripple(nx, ny, monitor)
+        else:
+            self.pointer_overlay.hide_pointer()
+
     def _on_show_message(self, title: str, text: str) -> None:
         box = QMessageBox()
         box.setWindowTitle(title)
@@ -183,6 +197,8 @@ class StudentTrayAgent(QObject):
                     return
                 if dlg.unlock_requested:
                     self.router.screen_locked = False
+                    set_local_input_blocked(False)
+                    self.pointer_overlay.hide_pointer()
                     self.lock_overlay.unlock()
                     self.demo_overlay.stop_demo()
                     return
@@ -213,6 +229,8 @@ class StudentTrayAgent(QObject):
             self._dialog_open = False
 
     async def _shutdown(self) -> None:
+        set_local_input_blocked(False)
+        self.pointer_overlay.hide_pointer()
         self.lock_overlay.unlock()
         self.demo_overlay.stop_demo()
         self.hotkey.unregister()

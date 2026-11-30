@@ -3,9 +3,28 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import sys
+import threading
 from ctypes import wintypes
 from typing import Any
+
+logger = logging.getLogger("classroom_manager.student.input")
+
+# Unique tag placed in dwExtraInfo for Teacher-injected SendInput events
+TEACHER_INPUT_MAGIC = 0x434C524D  # 'CLRM'
+
+WH_KEYBOARD_LL = 13
+WH_MOUSE_LL = 14
+WM_QUIT = 0x0012
+WM_KEYUP = 0x0101
+WM_SYSKEYUP = 0x0105
+LLMHF_INJECTED = 0x00000001
+LLKHF_INJECTED = 0x00000010
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_MENU = 0x12
+VK_M = 0x4D
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -76,6 +95,154 @@ class INPUT(ctypes.Structure):
     ]
 
 
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("pt", wintypes.POINT),
+        ("mouseData", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),
+        ("scanCode", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+LRESULT = ctypes.c_ssize_t
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class LocalInputBlocker:
+    """Blocks physical student mouse & keyboard input while allowing Teacher SendInput events.
+
+    Uses Win32 WH_MOUSE_LL and WH_KEYBOARD_LL on a dedicated message-loop thread.
+    Works without Administrator privileges and automatically passes injected Teacher events.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._active = False
+        self._thread: threading.Thread | None = None
+        self._thread_id: int = 0
+        self._ready = threading.Event()
+        self._mouse_proc = None
+        self._kbd_proc = None
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def set_blocked(self, enabled: bool) -> bool:
+        with self._lock:
+            if enabled:
+                if self._active:
+                    return True
+                self._active = True
+                if sys.platform != "win32":
+                    return True
+                self._ready.clear()
+                self._thread = threading.Thread(
+                    target=self._hook_loop,
+                    name="LocalInputBlocker",
+                    daemon=True,
+                )
+                self._thread.start()
+                self._ready.wait(timeout=1.5)
+                return True
+            else:
+                if not self._active:
+                    return False
+                self._active = False
+                if sys.platform == "win32" and self._thread_id:
+                    try:
+                        ctypes.windll.user32.PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
+                    except Exception:
+                        pass
+                t = self._thread
+                self._thread = None
+                self._thread_id = 0
+                if t is not None and t.is_alive():
+                    t.join(timeout=1.5)
+                return False
+
+    def _hook_loop(self) -> None:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+        user32.SetWindowsHookExW.restype = wintypes.HHOOK
+        user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallNextHookEx.restype = LRESULT
+        user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+        user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+
+        self._thread_id = int(kernel32.GetCurrentThreadId())
+
+        def _mouse_cb(nCode: int, wParam: int, lParam: int) -> int:
+            if nCode >= 0 and self._active:
+                info = ctypes.cast(lParam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+                if (info.flags & LLMHF_INJECTED) or info.dwExtraInfo == TEACHER_INPUT_MAGIC:
+                    return int(user32.CallNextHookEx(None, nCode, wParam, lParam))
+                # Block physical student mouse movement, clicks, and scroll
+                return 1
+            return int(user32.CallNextHookEx(None, nCode, wParam, lParam))
+
+        def _kbd_cb(nCode: int, wParam: int, lParam: int) -> int:
+            if nCode >= 0 and self._active:
+                info = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                if (info.flags & LLKHF_INJECTED) or info.dwExtraInfo == TEACHER_INPUT_MAGIC:
+                    return int(user32.CallNextHookEx(None, nCode, wParam, lParam))
+                # Always allow key releases so no modifier gets stuck
+                if wParam in (WM_KEYUP, WM_SYSKEYUP):
+                    return int(user32.CallNextHookEx(None, nCode, wParam, lParam))
+                # Always allow Ctrl+Alt+Shift+M emergency admin hotkey
+                if info.vkCode in (VK_CONTROL, VK_MENU, VK_SHIFT, VK_M):
+                    ctrl = bool(user32.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+                    alt = bool(user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+                    shift = bool(user32.GetAsyncKeyState(VK_SHIFT) & 0x8000)
+                    if info.vkCode in (VK_CONTROL, VK_MENU, VK_SHIFT) or (ctrl and alt and shift):
+                        return int(user32.CallNextHookEx(None, nCode, wParam, lParam))
+                return 1
+            return int(user32.CallNextHookEx(None, nCode, wParam, lParam))
+
+        self._mouse_proc = HOOKPROC(_mouse_cb)
+        self._kbd_proc = HOOKPROC(_kbd_cb)
+        h_mouse = user32.SetWindowsHookExW(WH_MOUSE_LL, self._mouse_proc, None, 0)
+        h_kbd = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kbd_proc, None, 0)
+        self._ready.set()
+
+        msg = wintypes.MSG()
+        try:
+            while self._active and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            if h_mouse:
+                user32.UnhookWindowsHookEx(h_mouse)
+            if h_kbd:
+                user32.UnhookWindowsHookEx(h_kbd)
+            self._mouse_proc = None
+            self._kbd_proc = None
+
+
+_LOCAL_BLOCKER = LocalInputBlocker()
+
+
+def set_local_input_blocked(enabled: bool) -> bool:
+    """Enable or disable blocking of physical student mouse & keyboard input."""
+    return _LOCAL_BLOCKER.set_blocked(bool(enabled))
+
+
+def is_local_input_blocked() -> bool:
+    return _LOCAL_BLOCKER.active
+
+
 def _send_input(*events: INPUT) -> None:
     if sys.platform != "win32" or not events:
         return
@@ -118,11 +285,17 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
     monitor_index = int(payload.get("monitor", 1))
     abs_flags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
 
+    if event == "input_block":
+        set_local_input_blocked(bool(payload.get("enabled", False)))
+        return
+
     if event == "mouse_move":
         dx, dy = _norm_coord_on_monitor(payload.get("x", 0.0), payload.get("y", 0.0), monitor_index)
         inp = INPUT(
             type=INPUT_MOUSE,
-            union=_INPUT_UNION(mi=MOUSEINPUT(dx, dy, 0, MOUSEEVENTF_MOVE | abs_flags, 0, 0)),
+            union=_INPUT_UNION(
+                mi=MOUSEINPUT(dx, dy, 0, MOUSEEVENTF_MOVE | abs_flags, 0, TEACHER_INPUT_MAGIC)
+            ),
         )
         _send_input(inp)
 
@@ -143,11 +316,15 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
             return
         move_inp = INPUT(
             type=INPUT_MOUSE,
-            union=_INPUT_UNION(mi=MOUSEINPUT(dx, dy, 0, MOUSEEVENTF_MOVE | abs_flags, 0, 0)),
+            union=_INPUT_UNION(
+                mi=MOUSEINPUT(dx, dy, 0, MOUSEEVENTF_MOVE | abs_flags, 0, TEACHER_INPUT_MAGIC)
+            ),
         )
         btn_inp = INPUT(
             type=INPUT_MOUSE,
-            union=_INPUT_UNION(mi=MOUSEINPUT(dx, dy, 0, btn_flag | abs_flags, 0, 0)),
+            union=_INPUT_UNION(
+                mi=MOUSEINPUT(dx, dy, 0, btn_flag | abs_flags, 0, TEACHER_INPUT_MAGIC)
+            ),
         )
         _send_input(move_inp, btn_inp)
 
@@ -155,7 +332,11 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
         delta = int(payload.get("delta", 0))
         inp = INPUT(
             type=INPUT_MOUSE,
-            union=_INPUT_UNION(mi=MOUSEINPUT(0, 0, ctypes.c_uint32(delta).value, MOUSEEVENTF_WHEEL, 0, 0)),
+            union=_INPUT_UNION(
+                mi=MOUSEINPUT(
+                    0, 0, ctypes.c_uint32(delta).value, MOUSEEVENTF_WHEEL, 0, TEACHER_INPUT_MAGIC
+                )
+            ),
         )
         _send_input(inp)
 
@@ -166,7 +347,7 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
         flags = 0 if event == "key_down" else KEYEVENTF_KEYUP
         inp = INPUT(
             type=INPUT_KEYBOARD,
-            union=_INPUT_UNION(ki=KEYBDINPUT(vk, 0, flags, 0, 0)),
+            union=_INPUT_UNION(ki=KEYBDINPUT(vk, 0, flags, 0, TEACHER_INPUT_MAGIC)),
         )
         _send_input(inp)
 
@@ -178,13 +359,19 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
             events.append(
                 INPUT(
                     type=INPUT_KEYBOARD,
-                    union=_INPUT_UNION(ki=KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, 0)),
+                    union=_INPUT_UNION(
+                        ki=KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, TEACHER_INPUT_MAGIC)
+                    ),
                 )
             )
             events.append(
                 INPUT(
                     type=INPUT_KEYBOARD,
-                    union=_INPUT_UNION(ki=KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)),
+                    union=_INPUT_UNION(
+                        ki=KEYBDINPUT(
+                            0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, TEACHER_INPUT_MAGIC
+                        )
+                    ),
                 )
             )
         if events:

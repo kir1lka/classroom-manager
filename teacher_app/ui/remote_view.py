@@ -81,6 +81,7 @@ class RemoteScreenCanvas(QLabel):
         super().__init__(parent)
         self._on_input = on_input
         self._control_enabled = False
+        self._pointer_enabled = False
         self._monitor_index = 1
         self._fast_render = True
         self._source_pixmap: QPixmap | None = None
@@ -106,9 +107,25 @@ class RemoteScreenCanvas(QLabel):
 
     def set_control_enabled(self, enabled: bool) -> None:
         self._control_enabled = enabled
-        self.setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor)
+        if enabled:
+            self._pointer_enabled = False
+        self._refresh_cursor()
         if enabled:
             self.setFocus()
+
+    def set_pointer_enabled(self, enabled: bool) -> None:
+        self._pointer_enabled = enabled
+        if enabled:
+            self._control_enabled = False
+        self._refresh_cursor()
+
+    def _refresh_cursor(self) -> None:
+        if self._control_enabled:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif self._pointer_enabled:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def update_frame(self, jpeg_bytes: bytes) -> None:
         pm = QPixmap()
@@ -163,7 +180,7 @@ class RemoteScreenCanvas(QLabel):
         return None
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if not self._control_enabled:
+        if not self._control_enabled and not self._pointer_enabled:
             return
         now = time.monotonic()
         if now - self._last_move_ts < 0.014:
@@ -171,12 +188,25 @@ class RemoteScreenCanvas(QLabel):
         coords = self._map_pos(event.position())
         if coords is not None:
             self._last_move_ts = now
+            ev_name = "mouse_move" if self._control_enabled else "pointer_move"
             self._on_input(
-                {"event": "mouse_move", "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
+                {"event": ev_name, "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
             )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         self.setFocus()
+        if self._pointer_enabled:
+            coords = self._map_pos(event.position())
+            if coords is not None:
+                self._on_input(
+                    {
+                        "event": "pointer_click",
+                        "x": coords[0],
+                        "y": coords[1],
+                        "monitor": self._monitor_index,
+                    }
+                )
+            return
         if not self._control_enabled:
             return
         coords = self._map_pos(event.position())
@@ -312,6 +342,30 @@ class RemoteControlDialog(LiquidDialog):
         self.control_btn.toggled.connect(self._toggle_control)
         bar.addWidget(self.control_btn)
 
+        # Exclusive control takeover (blocks student's physical mouse & keyboard)
+        self.takeover_btn = QPushButton("Взять на себя")
+        self.takeover_btn.setCheckable(True)
+        self.takeover_btn.setIcon(make_icon("shield", size=15))
+        self.takeover_btn.setIconSize(QSize(15, 15))
+        self.takeover_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.takeover_btn.setToolTip(
+            "Перехватить управление на себя: мышь и клавиатура ученика блокируются, чтобы он не мешал"
+        )
+        self.takeover_btn.toggled.connect(self._toggle_takeover)
+        bar.addWidget(self.takeover_btn)
+
+        # Separate pink Teacher pointer overlay (student keeps their normal Windows cursor)
+        self.pointer_btn = QPushButton("Показать на ПК")
+        self.pointer_btn.setCheckable(True)
+        self.pointer_btn.setIcon(make_icon("cast", "#FF5FB0", 15))
+        self.pointer_btn.setIconSize(QSize(15, 15))
+        self.pointer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pointer_btn.setToolTip(
+            "Показать отдельный розовый курсор преподавателя на экране ученика (курсор ученика остаётся рабочим)"
+        )
+        self.pointer_btn.toggled.connect(self._toggle_pointer)
+        bar.addWidget(self.pointer_btn)
+
         # Compact Monitor selector
         self.monitor_combo = QComboBox()
         self.monitor_combo.setMinimumWidth(165)
@@ -418,11 +472,14 @@ class RemoteControlDialog(LiquidDialog):
         return menu
 
     def _update_footer_label(self, control_active: bool) -> None:
-        mode_str = (
-            "Ввод мыши и клавиатуры АКТИВЕН"
-            if control_active
-            else "Режим наблюдения (включите «Управление», чтобы кликать и печатать)"
-        )
+        if self.takeover_btn.isChecked():
+            mode_str = "ПЕРЕХВАТ УПРАВЛЕНИЯ (мышь и клавиатура ученика заблокированы)"
+        elif control_active:
+            mode_str = "Ввод мыши и клавиатуры АКТИВЕН (совместно с учеником)"
+        elif self.pointer_btn.isChecked():
+            mode_str = "УКАЗКА АКТИВНА (розовый курсор преподавателя на экране ученика • клик = подсветка)"
+        else:
+            mode_str = "Режим наблюдения (включите «Управление», «Взять на себя» или «Показать на ПК»)"
         self.info_label.setText(
             f"ПК: {self._session.hostname}  •  Пользователь: {self._session.username}  •  "
             f"IP: {self._session.ip}  •  Мониторов: {self._monitor_count}  •  {mode_str}"
@@ -464,6 +521,11 @@ class RemoteControlDialog(LiquidDialog):
             self.showMaximized()
 
     def _toggle_control(self, checked: bool) -> None:
+        if checked and self.pointer_btn.isChecked():
+            self.pointer_btn.setChecked(False)
+        if not checked and self.takeover_btn.isChecked():
+            self.takeover_btn.setChecked(False)
+
         self.canvas.set_control_enabled(checked)
         if checked:
             self.control_btn.setText("Управление: ВКЛ")
@@ -476,6 +538,47 @@ class RemoteControlDialog(LiquidDialog):
         self.control_btn.style().unpolish(self.control_btn)
         self.control_btn.style().polish(self.control_btn)
         self._update_footer_label(checked)
+
+    def _toggle_takeover(self, checked: bool) -> None:
+        if checked:
+            if self.pointer_btn.isChecked():
+                self.pointer_btn.setChecked(False)
+            if not self.control_btn.isChecked():
+                self.control_btn.setChecked(True)
+            self.takeover_btn.setText("Взято на себя")
+            self.takeover_btn.setProperty("accent", "danger")
+            self.takeover_btn.setIcon(make_icon("shield", "#FFFFFF", 15))
+            self._send_input({"event": "input_block", "enabled": True})
+        else:
+            self.takeover_btn.setText("Взять на себя")
+            self.takeover_btn.setProperty("accent", "")
+            self.takeover_btn.setIcon(make_icon("shield", size=15))
+            self._send_input({"event": "input_block", "enabled": False})
+        self.takeover_btn.style().unpolish(self.takeover_btn)
+        self.takeover_btn.style().polish(self.takeover_btn)
+        self._update_footer_label(self.control_btn.isChecked())
+
+    def _toggle_pointer(self, checked: bool) -> None:
+        if checked:
+            if self.takeover_btn.isChecked():
+                self.takeover_btn.setChecked(False)
+            if self.control_btn.isChecked():
+                self.control_btn.setChecked(False)
+            self.canvas.set_pointer_enabled(True)
+            self.pointer_btn.setText("Показ на ПК: ВКЛ")
+            self.pointer_btn.setStyleSheet(
+                "QPushButton { background-color: #FF2E93; color: #FFFFFF; "
+                "border: 1px solid #FF69B4; font-weight: 700; }"
+                "QPushButton:hover { background-color: #E62282; }"
+            )
+            self.pointer_btn.setIcon(make_icon("cast", "#FFFFFF", 15))
+        else:
+            self.canvas.set_pointer_enabled(False)
+            self.pointer_btn.setText("Показать на ПК")
+            self.pointer_btn.setStyleSheet("")
+            self.pointer_btn.setIcon(make_icon("cast", "#FF5FB0", 15))
+            self._send_input({"event": "pointer_hide"})
+        self._update_footer_label(self.control_btn.isChecked())
 
     def _send_input(self, payload: dict[str, Any]) -> None:
         asyncio.create_task(self.server.send_remote_input(self.client_id, payload))
@@ -494,6 +597,10 @@ class RemoteControlDialog(LiquidDialog):
         self.canvas.update_frame(jpeg_bytes)
 
     def closeEvent(self, event) -> None:
+        if self.takeover_btn.isChecked():
+            self._send_input({"event": "input_block", "enabled": False})
+        if self.pointer_btn.isChecked():
+            self._send_input({"event": "pointer_hide"})
         mode = ScreenMode.THUMB if self.server.config.thumb_fps > 0 else ScreenMode.OFF
         mon_idx = int(
             self.monitor_combo.currentData() if self.monitor_combo.currentData() is not None else 1

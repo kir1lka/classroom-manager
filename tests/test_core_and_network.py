@@ -673,3 +673,91 @@ async def test_selective_demo_broadcast(tmp_path: Path) -> None:
         await c1.stop()
         await c2.stop()
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_teacher_pointer_and_takeover_input_block(tmp_path: Path) -> None:
+    from student_app.handlers.remote_input import is_local_input_blocked, set_local_input_blocked
+
+    secret = "PTR-TAKEOVER-2026"
+    room = "VR-Ptr"
+
+    t_cfg = TeacherConfig(
+        initialized=True,
+        password_hash=hash_password("1234"),
+        classroom_id=room,
+        class_secret=secret,
+        bind_host="127.0.0.1",
+        tcp_port=0,
+        discovery_enabled=False,
+        thumb_fps=0.0,
+    )
+    connected = asyncio.Event()
+    server = TeacherServer(t_cfg, tmp_path / "teacher", on_client_connected=lambda _s: connected.set())
+    await server.start()
+
+    pointer_events: list[tuple[str, float, float, int]] = []
+    got_move = asyncio.Event()
+    got_click = asyncio.Event()
+    got_hide = asyncio.Event()
+
+    def _on_pointer(ev: str, nx: float, ny: float, mon: int) -> None:
+        pointer_events.append((ev, nx, ny, mon))
+        if ev == "pointer_move":
+            got_move.set()
+        elif ev == "pointer_click":
+            got_click.set()
+        elif ev == "pointer_hide":
+            got_hide.set()
+
+    stu_cfg = StudentConfig(
+        initialized=True,
+        admin_password_hash=hash_password("1234"),
+        classroom_id=room,
+        class_secret=secret,
+        discovery_enabled=False,
+        manual_host=f"127.0.0.1:{server.bound_port}",
+        display_name="PC-Ptr",
+    )
+    client = StudentClient(
+        stu_cfg,
+        tmp_path / "stu" / "config.json",
+        CommandRouter(),
+        on_teacher_pointer=_on_pointer,
+    )
+    client.start()
+
+    try:
+        await asyncio.wait_for(connected.wait(), timeout=6.0)
+        cid = next(iter(server.clients.keys()))
+
+        # 1. Pink Teacher pointer move / click / hide
+        await server.send_remote_input(cid, {"event": "pointer_move", "x": 0.4, "y": 0.6, "monitor": 1})
+        await asyncio.wait_for(got_move.wait(), timeout=4.0)
+        await server.send_remote_input(cid, {"event": "pointer_click", "x": 0.4, "y": 0.6, "monitor": 1})
+        await asyncio.wait_for(got_click.wait(), timeout=4.0)
+        await server.send_remote_input(cid, {"event": "pointer_hide"})
+        await asyncio.wait_for(got_hide.wait(), timeout=4.0)
+
+        assert any(e[0] == "pointer_move" and abs(e[1] - 0.4) < 1e-4 for e in pointer_events)
+        assert any(e[0] == "pointer_click" for e in pointer_events)
+        assert pointer_events[-1][0] == "pointer_hide"
+
+        # 2. Takeover local input block & automatic unblock on disable
+        await server.send_remote_input(cid, {"event": "input_block", "enabled": True})
+        for _ in range(30):
+            if is_local_input_blocked():
+                break
+            await asyncio.sleep(0.05)
+        assert is_local_input_blocked() is True
+
+        await server.send_remote_input(cid, {"event": "input_block", "enabled": False})
+        for _ in range(30):
+            if not is_local_input_blocked():
+                break
+            await asyncio.sleep(0.05)
+        assert is_local_input_blocked() is False
+    finally:
+        set_local_input_blocked(False)
+        await client.stop()
+        await server.stop()
