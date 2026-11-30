@@ -232,6 +232,25 @@ class LocalInputBlocker:
 
 
 _LOCAL_BLOCKER = LocalInputBlocker()
+_SAVED_CURSOR_POS: tuple[int, int] | None = None
+
+
+def _get_cursor_pos() -> tuple[int, int] | None:
+    if sys.platform != "win32":
+        return None
+    pt = wintypes.POINT()
+    if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+        return int(pt.x), int(pt.y)
+    return None
+
+
+def _set_cursor_pos(x: int, y: int) -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.user32.SetCursorPos(int(x), int(y))
+    except Exception:
+        pass
 
 
 def set_local_input_blocked(enabled: bool) -> bool:
@@ -278,6 +297,7 @@ def _norm_coord_on_monitor(nx: float, ny: float, monitor_index: int = 1) -> tupl
 
 def handle_remote_input(payload: dict[str, Any]) -> None:
     """Apply a remote mouse or keyboard event received from the Teacher console."""
+    global _SAVED_CURSOR_POS
     if sys.platform != "win32":
         return
 
@@ -303,6 +323,7 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
         dx, dy = _norm_coord_on_monitor(payload.get("x", 0.0), payload.get("y", 0.0), monitor_index)
         button = str(payload.get("button", "left"))
         down = event == "mouse_down"
+        restore_cursor = bool(payload.get("restore_cursor", False))
         flag_map = {
             ("left", True): MOUSEEVENTF_LEFTDOWN,
             ("left", False): MOUSEEVENTF_LEFTUP,
@@ -314,6 +335,9 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
         btn_flag = flag_map.get((button, down))
         if btn_flag is None:
             return
+        if down and restore_cursor and _SAVED_CURSOR_POS is None:
+            _SAVED_CURSOR_POS = _get_cursor_pos()
+
         move_inp = INPUT(
             type=INPUT_MOUSE,
             union=_INPUT_UNION(
@@ -328,17 +352,44 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
         )
         _send_input(move_inp, btn_inp)
 
+        if not down and restore_cursor and _SAVED_CURSOR_POS is not None:
+            sx, sy = _SAVED_CURSOR_POS
+            _SAVED_CURSOR_POS = None
+            _set_cursor_pos(sx, sy)
+
     elif event == "mouse_wheel":
         delta = int(payload.get("delta", 0))
-        inp = INPUT(
-            type=INPUT_MOUSE,
-            union=_INPUT_UNION(
-                mi=MOUSEINPUT(
-                    0, 0, ctypes.c_uint32(delta).value, MOUSEEVENTF_WHEEL, 0, TEACHER_INPUT_MAGIC
-                )
-            ),
-        )
-        _send_input(inp)
+        restore_cursor = bool(payload.get("restore_cursor", False))
+        saved = _get_cursor_pos() if restore_cursor and "x" in payload and "y" in payload else None
+        if restore_cursor and "x" in payload and "y" in payload:
+            dx, dy = _norm_coord_on_monitor(payload.get("x", 0.0), payload.get("y", 0.0), monitor_index)
+            move_inp = INPUT(
+                type=INPUT_MOUSE,
+                union=_INPUT_UNION(
+                    mi=MOUSEINPUT(dx, dy, 0, MOUSEEVENTF_MOVE | abs_flags, 0, TEACHER_INPUT_MAGIC)
+                ),
+            )
+            wheel_inp = INPUT(
+                type=INPUT_MOUSE,
+                union=_INPUT_UNION(
+                    mi=MOUSEINPUT(
+                        0, 0, ctypes.c_uint32(delta).value, MOUSEEVENTF_WHEEL, 0, TEACHER_INPUT_MAGIC
+                    )
+                ),
+            )
+            _send_input(move_inp, wheel_inp)
+            if saved is not None:
+                _set_cursor_pos(saved[0], saved[1])
+        else:
+            inp = INPUT(
+                type=INPUT_MOUSE,
+                union=_INPUT_UNION(
+                    mi=MOUSEINPUT(
+                        0, 0, ctypes.c_uint32(delta).value, MOUSEEVENTF_WHEEL, 0, TEACHER_INPUT_MAGIC
+                    )
+                ),
+            )
+            _send_input(inp)
 
     elif event in ("key_down", "key_up"):
         vk = int(payload.get("vk", 0))

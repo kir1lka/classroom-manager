@@ -117,6 +117,7 @@ class RemoteScreenCanvas(QLabel):
         self._pointer_enabled = enabled
         if enabled:
             self._control_enabled = False
+            self.setFocus()
         self._refresh_cursor()
 
     def _refresh_cursor(self) -> None:
@@ -188,15 +189,26 @@ class RemoteScreenCanvas(QLabel):
         coords = self._map_pos(event.position())
         if coords is not None:
             self._last_move_ts = now
-            ev_name = "mouse_move" if self._control_enabled else "pointer_move"
-            self._on_input(
-                {"event": ev_name, "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
-            )
+            if self._control_enabled:
+                self._on_input(
+                    {"event": "mouse_move", "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
+                )
+            else:
+                # Move the separate pink Teacher cursor without disturbing the student's cursor
+                self._on_input(
+                    {"event": "pointer_move", "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
+                )
+                # While holding a mouse button (drag/select), also move the real drag point
+                if event.buttons() != Qt.MouseButton.NoButton:
+                    self._on_input(
+                        {"event": "mouse_move", "x": coords[0], "y": coords[1], "monitor": self._monitor_index}
+                    )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         self.setFocus()
         if self._pointer_enabled:
             coords = self._map_pos(event.position())
+            btn = self._qt_button_name(event.button())
             if coords is not None:
                 self._on_input(
                     {
@@ -206,6 +218,17 @@ class RemoteScreenCanvas(QLabel):
                         "monitor": self._monitor_index,
                     }
                 )
+                if btn:
+                    self._on_input(
+                        {
+                            "event": "mouse_down",
+                            "button": btn,
+                            "x": coords[0],
+                            "y": coords[1],
+                            "monitor": self._monitor_index,
+                            "restore_cursor": True,
+                        }
+                    )
             return
         if not self._control_enabled:
             return
@@ -223,30 +246,45 @@ class RemoteScreenCanvas(QLabel):
             )
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if not self._control_enabled:
+        if not self._control_enabled and not self._pointer_enabled:
             return
         coords = self._map_pos(event.position())
         btn = self._qt_button_name(event.button())
         if coords is not None and btn:
-            self._on_input(
-                {
-                    "event": "mouse_up",
-                    "button": btn,
-                    "x": coords[0],
-                    "y": coords[1],
-                    "monitor": self._monitor_index,
-                }
-            )
+            payload: dict[str, Any] = {
+                "event": "mouse_up",
+                "button": btn,
+                "x": coords[0],
+                "y": coords[1],
+                "monitor": self._monitor_index,
+            }
+            if self._pointer_enabled:
+                payload["restore_cursor"] = True
+            self._on_input(payload)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        if not self._control_enabled:
+        if not self._control_enabled and not self._pointer_enabled:
             return
         delta = event.angleDelta().y()
         if delta != 0:
+            if self._pointer_enabled:
+                coords = self._map_pos(event.position())
+                if coords is not None:
+                    self._on_input(
+                        {
+                            "event": "mouse_wheel",
+                            "delta": int(delta),
+                            "x": coords[0],
+                            "y": coords[1],
+                            "monitor": self._monitor_index,
+                            "restore_cursor": True,
+                        }
+                    )
+                    return
             self._on_input({"event": "mouse_wheel", "delta": int(delta)})
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if not self._control_enabled:
+        if not self._control_enabled and not self._pointer_enabled:
             super().keyPressEvent(event)
             return
 
@@ -278,7 +316,7 @@ class RemoteScreenCanvas(QLabel):
             event.accept()
 
     def keyReleaseEvent(self, event: QKeyEvent) -> None:
-        if not self._control_enabled:
+        if not self._control_enabled and not self._pointer_enabled:
             super().keyReleaseEvent(event)
             return
         qt_key = int(event.key())
@@ -361,7 +399,7 @@ class RemoteControlDialog(LiquidDialog):
         self.pointer_btn.setIconSize(QSize(15, 15))
         self.pointer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pointer_btn.setToolTip(
-            "Показать отдельный розовый курсор преподавателя на экране ученика (курсор ученика остаётся рабочим)"
+            "Розовый курсор преподавателя + клики, скролл и клавиатура (базовый курсор ученика остаётся свободным)"
         )
         self.pointer_btn.toggled.connect(self._toggle_pointer)
         bar.addWidget(self.pointer_btn)
@@ -477,7 +515,7 @@ class RemoteControlDialog(LiquidDialog):
         elif control_active:
             mode_str = "Ввод мыши и клавиатуры АКТИВЕН (совместно с учеником)"
         elif self.pointer_btn.isChecked():
-            mode_str = "УКАЗКА АКТИВНА (розовый курсор преподавателя на экране ученика • клик = подсветка)"
+            mode_str = "ПОКАЗ + УПРАВЛЕНИЕ (розовый курсор преподавателя • клики/клавиатура работают • курсор ученика свободен)"
         else:
             mode_str = "Режим наблюдения (включите «Управление», «Взять на себя» или «Показать на ПК»)"
         self.info_label.setText(
