@@ -32,7 +32,11 @@ from shared.security import (
     get_peer_cert_fingerprint,
 )
 from student_app.handlers.file_transfer import FileTransferReceiver
-from student_app.handlers.remote_input import handle_remote_input, set_local_input_blocked
+from student_app.handlers.remote_input import (
+    handle_remote_input,
+    release_all_pressed_keys,
+    set_local_input_blocked,
+)
 from student_app.handlers.router import CommandRouter
 from student_app.handlers.screen_capture import capture_screen_jpeg, list_monitors
 from student_app.handlers.system_ops import get_active_window_title, get_screen_resolution
@@ -394,6 +398,7 @@ class StudentClient:
                         if self.on_demo_frame:
                             self.on_demo_frame(data)
             finally:
+                release_all_pressed_keys()
                 if input_blocked_by_this_teacher:
                     set_local_input_blocked(False)
                 if pointer_from_this_teacher and self.on_teacher_pointer:

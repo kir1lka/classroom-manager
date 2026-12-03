@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Any, Callable
 
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -56,6 +56,11 @@ QT_KEY_TO_VK: dict[int, int] = {
     int(Qt.Key.Key_Insert): 0x2D,
     int(Qt.Key.Key_Delete): 0x2E,
     int(Qt.Key.Key_Meta): 0x5B,
+    int(Qt.Key.Key_Menu): 0x5D,
+    int(Qt.Key.Key_Print): 0x2C,
+    int(Qt.Key.Key_NumLock): 0x90,
+    int(Qt.Key.Key_ScrollLock): 0x91,
+    int(Qt.Key.Key_Backtab): 0x09,
     int(Qt.Key.Key_F1): 0x70,
     int(Qt.Key.Key_F2): 0x71,
     int(Qt.Key.Key_F3): 0x72,
@@ -94,6 +99,7 @@ class RemoteScreenCanvas(QLabel):
         self._draw_width = 5
         self._draw_fade = 2.0
         self._active_stroke_id: str | None = None
+        self._pressed_vks: set[int] = set()
         self._monitor_index = 1
         self._fast_render = True
         self._source_pixmap: QPixmap | None = None
@@ -117,7 +123,19 @@ class RemoteScreenCanvas(QLabel):
     def set_monitor_index(self, monitor_index: int) -> None:
         self._monitor_index = int(monitor_index)
 
+    def keyboard_active(self) -> bool:
+        return self._control_enabled or self._pointer_enabled
+
+    def release_all_keys(self) -> None:
+        if self._pressed_vks:
+            for vk in list(self._pressed_vks):
+                self._on_input({"event": "key_up", "vk": vk})
+            self._pressed_vks.clear()
+        self._on_input({"event": "release_keys"})
+
     def set_control_enabled(self, enabled: bool) -> None:
+        if not enabled and self._control_enabled:
+            self.release_all_keys()
         self._control_enabled = enabled
         if enabled:
             self._pointer_enabled = False
@@ -132,6 +150,8 @@ class RemoteScreenCanvas(QLabel):
         self._pointer_label = label
 
     def set_pointer_enabled(self, enabled: bool) -> None:
+        if not enabled and self._pointer_enabled:
+            self.release_all_keys()
         self._pointer_enabled = enabled
         if enabled:
             self._control_enabled = False
@@ -141,6 +161,8 @@ class RemoteScreenCanvas(QLabel):
         self._refresh_cursor()
 
     def set_draw_enabled(self, enabled: bool) -> None:
+        if enabled and self.keyboard_active():
+            self.release_all_keys()
         self._draw_enabled = enabled
         if enabled:
             self._control_enabled = False
@@ -371,54 +393,110 @@ class RemoteScreenCanvas(QLabel):
                     return
             self._on_input({"event": "mouse_wheel", "delta": int(delta)})
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if not self._control_enabled and not self._pointer_enabled:
-            super().keyPressEvent(event)
-            return
+    def focusNextPrevChild(self, next_child: bool) -> bool:
+        if self.keyboard_active():
+            return False
+        return super().focusNextPrevChild(next_child)
+
+    def focusOutEvent(self, event) -> None:
+        if self.keyboard_active():
+            self.release_all_keys()
+        super().focusOutEvent(event)
+
+    def event(self, ev) -> bool:
+        if ev.type() == QEvent.Type.ShortcutOverride and self.keyboard_active():
+            ev.accept()
+            return True
+        return super().event(ev)
+
+    @staticmethod
+    def _resolve_win32_vk(event: QKeyEvent) -> tuple[int, int, bool]:
+        """Resolve (vk, scan, extended) using native Windows virtual key so shortcuts work on ANY keyboard layout."""
+        qt_key = int(event.key())
+        native_vk = int(event.nativeVirtualKey())
+        raw_scan = int(event.nativeScanCode())
+        scan = raw_scan & 0xFF
+        extended = bool((raw_scan >> 8) & 0x01)
+
+        if 0 < native_vk <= 0xFE:
+            return native_vk, scan, extended
+        if qt_key in QT_KEY_TO_VK:
+            return QT_KEY_TO_VK[qt_key], scan, extended
+        if 0x20 <= qt_key <= 0x7E:
+            return qt_key, scan, extended
+        return 0, scan, extended
+
+    def handle_key_press(self, event: QKeyEvent) -> bool:
+        if not self.keyboard_active():
+            return False
 
         qt_key = int(event.key())
         mods = event.modifiers()
-        has_ctrl_or_alt = bool(
-            mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+        has_shortcut_mod = bool(
+            mods
+            & (
+                Qt.KeyboardModifier.ControlModifier
+                | Qt.KeyboardModifier.AltModifier
+                | Qt.KeyboardModifier.MetaModifier
+            )
         )
+        vk, scan, extended = self._resolve_win32_vk(event)
 
+        # 1. Special/control keys (Tab, Esc, Enter, Arrows, F1-F12, Shift, Ctrl, Alt, Win, Space, etc.)
         if qt_key in QT_KEY_TO_VK:
-            self._on_input({"event": "key_down", "vk": QT_KEY_TO_VK[qt_key]})
+            target_vk = vk if vk > 0 else QT_KEY_TO_VK[qt_key]
+            self._pressed_vks.add(target_vk)
+            self._on_input({"event": "key_down", "vk": target_vk, "scan": scan, "extended": extended})
             event.accept()
-            return
+            return True
 
-        if has_ctrl_or_alt and 0x20 <= qt_key <= 0x7E:
-            self._on_input({"event": "key_down", "vk": qt_key})
+        # 2. Any Ctrl / Alt / Win combination -> ALWAYS send physical Win32 VK (works on Russian & English layouts!)
+        if has_shortcut_mod and 0 < vk <= 0xFE:
+            self._pressed_vks.add(vk)
+            self._on_input({"event": "key_down", "vk": vk, "scan": scan, "extended": extended})
             event.accept()
-            return
+            return True
 
+        # 3. Non-ASCII printable characters (Cyrillic, etc.) -> Unicode SendInput so layout mismatches never garble text
         text = event.text()
+        if text and text.isprintable() and any(ord(ch) > 127 for ch in text):
+            self._on_input({"event": "key_text", "text": text})
+            event.accept()
+            return True
+
+        # 4. Physical VK + scan code for ASCII keys & hotkeys (works in Blender, Unity, games, VS Code, browsers)
+        if 0 < vk <= 0xFE:
+            self._pressed_vks.add(vk)
+            self._on_input({"event": "key_down", "vk": vk, "scan": scan, "extended": extended})
+            event.accept()
+            return True
+
         if text and text.isprintable():
             self._on_input({"event": "key_text", "text": text})
             event.accept()
-            return
+            return True
+        return False
 
-        vk = int(event.nativeVirtualKey())
-        if 0 < vk <= 0xFE:
-            self._on_input({"event": "key_down", "vk": vk})
+    def handle_key_release(self, event: QKeyEvent) -> bool:
+        if not self.keyboard_active():
+            return False
+        qt_key = int(event.key())
+        vk, scan, extended = self._resolve_win32_vk(event)
+        target_vk = vk if vk > 0 else QT_KEY_TO_VK.get(qt_key, 0)
+        if target_vk > 0 and (target_vk in self._pressed_vks or qt_key in QT_KEY_TO_VK):
+            self._pressed_vks.discard(target_vk)
+            self._on_input({"event": "key_up", "vk": target_vk, "scan": scan, "extended": extended})
             event.accept()
+            return True
+        return False
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if not self.handle_key_press(event):
+            super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event: QKeyEvent) -> None:
-        if not self._control_enabled and not self._pointer_enabled:
+        if not self.handle_key_release(event):
             super().keyReleaseEvent(event)
-            return
-        qt_key = int(event.key())
-        if qt_key in QT_KEY_TO_VK:
-            self._on_input({"event": "key_up", "vk": QT_KEY_TO_VK[qt_key]})
-            event.accept()
-            return
-        mods = event.modifiers()
-        has_ctrl_or_alt = bool(
-            mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
-        )
-        if has_ctrl_or_alt and 0x20 <= qt_key <= 0x7E:
-            self._on_input({"event": "key_up", "vk": qt_key})
-            event.accept()
 
 
 class RemoteControlDialog(LiquidDialog):
@@ -659,7 +737,36 @@ class RemoteControlDialog(LiquidDialog):
         self._update_footer_label(False)
         layout.addWidget(self.info_label)
 
+        # Prevent top HUD buttons from stealing keyboard focus away from remote control
+        for btn in (
+            self.control_btn,
+            self.takeover_btn,
+            self.pointer_btn,
+            self.draw_btn,
+            self.fullscreen_btn,
+            lock_btn,
+            unlock_btn,
+            power_btn,
+        ):
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
         self._apply_stream_settings()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self.canvas.keyboard_active() and self.canvas.handle_key_press(event):
+            return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        if self.canvas.keyboard_active() and self.canvas.handle_key_release(event):
+            return
+        super().keyReleaseEvent(event)
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
+            if self.canvas.keyboard_active():
+                self.canvas.release_all_keys()
+        super().changeEvent(event)
 
     def _build_power_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -879,6 +986,7 @@ class RemoteControlDialog(LiquidDialog):
         self.canvas.update_frame(jpeg_bytes)
 
     def closeEvent(self, event) -> None:
+        self.canvas.release_all_keys()
         if self.takeover_btn.isChecked():
             self._send_input({"event": "input_block", "enabled": False})
         if self.pointer_btn.isChecked():

@@ -45,8 +45,22 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
+KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
+
+# Win32 virtual keys that require KEYEVENTF_EXTENDEDKEY so games, Blender, Unity and Windows apps recognize them
+_EXTENDED_VKS: set[int] = {
+    0x21, 0x22, 0x23, 0x24,  # PgUp, PgDn, End, Home
+    0x25, 0x26, 0x27, 0x28,  # Arrow keys
+    0x2C, 0x2D, 0x2E,        # PrintScreen, Insert, Delete
+    0x5B, 0x5C, 0x5D,        # LWin, RWin, Apps
+    0x6F, 0x90,              # NumDivide, NumLock
+    0xA3, 0xA5,              # RControl, RAlt
+}
+
+_PRESSED_VKS: set[int] = set()
+_PRESSED_LOCK = threading.Lock()
 
 ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
 
@@ -262,6 +276,41 @@ def is_local_input_blocked() -> bool:
     return _LOCAL_BLOCKER.active
 
 
+def _vk_to_scan(vk: int, provided_scan: int = 0) -> int:
+    if provided_scan > 0:
+        return int(provided_scan) & 0xFF
+    if sys.platform != "win32":
+        return 0
+    try:
+        return int(ctypes.windll.user32.MapVirtualKeyW(int(vk), 0)) & 0xFF
+    except Exception:
+        return 0
+
+
+def release_all_pressed_keys() -> None:
+    """Release any keys currently held down via remote control to prevent stuck modifiers."""
+    if sys.platform != "win32":
+        with _PRESSED_LOCK:
+            _PRESSED_VKS.clear()
+        return
+    with _PRESSED_LOCK:
+        vks = list(_PRESSED_VKS)
+        _PRESSED_VKS.clear()
+    if not vks:
+        return
+    events: list[INPUT] = []
+    for vk in vks:
+        flags = KEYEVENTF_KEYUP | (KEYEVENTF_EXTENDEDKEY if vk in _EXTENDED_VKS else 0)
+        scan = _vk_to_scan(vk)
+        events.append(
+            INPUT(
+                type=INPUT_KEYBOARD,
+                union=_INPUT_UNION(ki=KEYBDINPUT(vk, scan, flags, 0, TEACHER_INPUT_MAGIC)),
+            )
+        )
+    _send_input(*events)
+
+
 def _send_input(*events: INPUT) -> None:
     if sys.platform != "win32" or not events:
         return
@@ -307,6 +356,10 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
 
     if event == "input_block":
         set_local_input_blocked(bool(payload.get("enabled", False)))
+        return
+
+    if event == "release_keys":
+        release_all_pressed_keys()
         return
 
     if event == "mouse_move":
@@ -395,10 +448,18 @@ def handle_remote_input(payload: dict[str, Any]) -> None:
         vk = int(payload.get("vk", 0))
         if vk <= 0 or vk > 0xFE:
             return
-        flags = 0 if event == "key_down" else KEYEVENTF_KEYUP
+        is_up = event == "key_up"
+        is_ext = bool(payload.get("extended", False)) or (vk in _EXTENDED_VKS)
+        flags = (KEYEVENTF_KEYUP if is_up else 0) | (KEYEVENTF_EXTENDEDKEY if is_ext else 0)
+        scan = _vk_to_scan(vk, int(payload.get("scan", 0)))
+        with _PRESSED_LOCK:
+            if is_up:
+                _PRESSED_VKS.discard(vk)
+            else:
+                _PRESSED_VKS.add(vk)
         inp = INPUT(
             type=INPUT_KEYBOARD,
-            union=_INPUT_UNION(ki=KEYBDINPUT(vk, 0, flags, 0, TEACHER_INPUT_MAGIC)),
+            union=_INPUT_UNION(ki=KEYBDINPUT(vk, scan, flags, 0, TEACHER_INPUT_MAGIC)),
         )
         _send_input(inp)
 
