@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from shared.config import StudentConfig, save_config
+from shared.version import APP_VERSION
 from student_app.handlers.remote_input import set_local_input_blocked
 from student_app.handlers.router import CommandRouter
 from student_app.network.client import StudentClient
@@ -67,7 +69,7 @@ class StudentTrayAgent(QObject):
         self.signals.teacher_pointer.connect(self._on_teacher_pointer)
         self.signals.draw_event.connect(self._on_draw_event)
         self.signals.hotkey_triggered.connect(self._open_protected_settings)
-        self.signals.self_update_exit.connect(lambda: self._schedule(self._shutdown()))
+        self.signals.self_update_exit.connect(lambda: self._schedule(self._shutdown(force_exit=True)))
 
         self.lock_overlay = ScreenLockOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
         self.demo_overlay = DemoViewerOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
@@ -139,8 +141,8 @@ class StudentTrayAgent(QObject):
         }
         self.tray.setIcon(make_status_icon(colors.get(state, "#64748B")))
         label = f"{detail or state} ({self.config.classroom_id})"
-        self.status_action.setText(label)
-        self.tray.setToolTip(f"Classroom Student — {label}")
+        self.status_action.setText(f"v{APP_VERSION} • {label}")
+        self.tray.setToolTip(f"Classroom Student v{APP_VERSION} — {label}")
 
     def _on_lock_screen(self, message: str, title: str = "ЗАБАНЕН", color: str = "#FF453A") -> None:
         self.lock_overlay.set_hotkey_hint(self.config.hotkey or "Ctrl+Alt+Shift+M")
@@ -249,7 +251,7 @@ class StudentTrayAgent(QObject):
         finally:
             self._dialog_open = False
 
-    async def _shutdown(self) -> None:
+    async def _shutdown(self, force_exit: bool = False) -> None:
         set_local_input_blocked(False)
         self.pointer_overlay.hide_pointer()
         self.draw_overlay.clear_all()
@@ -259,3 +261,5 @@ class StudentTrayAgent(QObject):
         await self.client.stop()
         self.tray.hide()
         self.app.quit()
+        if force_exit:
+            QTimer.singleShot(250, lambda: os._exit(0))

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from shared.config import TeacherConfig
 from shared.security import generate_class_secret, hash_password, verify_password
+from shared.version import APP_VERSION
 from teacher_app.ui.theme import (
     GlassFrame,
     LiquidDialog,
@@ -442,7 +443,7 @@ class TeacherSettingsDialog(LiquidDialog):
         hdr_text.setSpacing(2)
         title_lbl = QLabel("Настройки класса")
         title_lbl.setObjectName("DialogTitle")
-        sub_lbl = QLabel("Управление сетью, ключом доступа, частотой кадров и паролем")
+        sub_lbl = QLabel(f"Версия v{APP_VERSION}  •  Управление сетью, ключом доступа, частотой кадров и паролем")
         sub_lbl.setObjectName("MutedLabel")
         hdr_text.addWidget(title_lbl)
         hdr_text.addWidget(sub_lbl)

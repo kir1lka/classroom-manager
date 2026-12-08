@@ -118,31 +118,52 @@ def download_and_apply_update(
             return {"ok": False, "error": "Скачанный файл повреждён или не является исполняемым .exe."}
 
         pid = os.getpid()
-        bat_path = Path(tempfile.gettempdir()) / f"clrmgr_update_{pid}.cmd"
-        relaunch_line = f'start "" "{current_exe}"\r\n' if relaunch else ""
+        ps1_path = Path(tempfile.gettempdir()) / f"clrmgr_update_{pid}.ps1"
+        staged_str = str(staged_exe).replace("'", "''")
+        target_str = str(current_exe).replace("'", "''")
+        relaunch_ps = f"Start-Process -FilePath '{target_str}'\r\n" if relaunch else ""
         script = (
-            "@echo off\r\n"
-            "chcp 65001 >nul\r\n"
-            f":waitloop\r\n"
-            f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul\r\n'
-            "if not errorlevel 1 (\r\n"
-            "  timeout /t 1 /nobreak >nul\r\n"
-            "  goto waitloop\r\n"
-            ")\r\n"
-            "timeout /t 1 /nobreak >nul\r\n"
-            f'move /Y "{staged_exe}" "{current_exe}" >nul 2>&1\r\n'
-            "if errorlevel 1 (\r\n"
-            "  timeout /t 2 /nobreak >nul\r\n"
-            f'  move /Y "{staged_exe}" "{current_exe}" >nul 2>&1\r\n'
-            ")\r\n"
-            f"{relaunch_line}"
-            'del "%~f0" >nul 2>&1\r\n'
+            "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+            f"$targetPid = {pid}\r\n"
+            "Wait-Process -Id $targetPid -Timeout 5 -ErrorAction SilentlyContinue\r\n"
+            "if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {\r\n"
+            "  Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue\r\n"
+            "  Start-Sleep -Milliseconds 600\r\n"
+            "}\r\n"
+            f"$staged = '{staged_str}'\r\n"
+            f"$target = '{target_str}'\r\n"
+            "$replaced = $false\r\n"
+            "for ($i = 0; $i -lt 20; $i++) {\r\n"
+            "  try {\r\n"
+            "    if (Test-Path -LiteralPath $staged) {\r\n"
+            "      Move-Item -LiteralPath $staged -Destination $target -Force -ErrorAction Stop\r\n"
+            "      $replaced = $true\r\n"
+            "      break\r\n"
+            "    }\r\n"
+            "  } catch {\r\n"
+            "    Start-Sleep -Milliseconds 400\r\n"
+            "  }\r\n"
+            "}\r\n"
+            f"{relaunch_ps}"
+            "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n"
         )
-        bat_path.write_text(script, encoding="utf-8")
+        ps1_path.write_text(script, encoding="utf-8")
 
-        creationflags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
+        creationflags = 0x08000000  # CREATE_NO_WINDOW (silent, never opens Windows Terminal)
         subprocess.Popen(
-            ["cmd.exe", "/c", str(bat_path)],
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(ps1_path),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             creationflags=creationflags,
             close_fds=True,
         )

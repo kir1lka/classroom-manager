@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from PySide6.QtCore import QMimeData, QObject, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QMimeData, QObject, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QDrag, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -773,6 +774,12 @@ class TeacherMainWindow(QMainWindow):
         key_row.addWidget(self.secret_toggle_btn)
         key_row.addWidget(copy_key_btn, stretch=1)
         ic.addLayout(key_row)
+
+        ver_lbl = QLabel(f"Classroom Manager v{APP_VERSION}")
+        ver_lbl.setObjectName("MutedLabel")
+        ver_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ver_lbl.setStyleSheet("font-size: 11px; opacity: 0.78;")
+        ic.addWidget(ver_lbl)
         sb.addWidget(info_card)
 
         # Bottom utility row: Theme + Settings
@@ -2488,7 +2495,9 @@ class TeacherMainWindow(QMainWindow):
                     "Обновление готово",
                     "Новая версия скачана. Приложение сейчас закроется и перезапустится автоматически!",
                 )
+                self.close()
                 QApplication.quit()
+                QTimer.singleShot(250, lambda: os._exit(0))
             else:
                 QMessageBox.warning(self, "Ошибка обновления", str(res.get("error", "Неизвестная ошибка")))
         elif clicked == btn_students:
