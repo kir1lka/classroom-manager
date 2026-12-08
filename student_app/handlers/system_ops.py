@@ -45,6 +45,12 @@ def get_screen_resolution() -> tuple[int, int]:
     return 1920, 1080
 
 
+def _get_app_version() -> str:
+    from shared.version import APP_VERSION
+
+    return APP_VERSION
+
+
 def get_system_info() -> dict[str, Any]:
     """Collect host metadata reported to the Teacher console."""
     w, h = get_screen_resolution()
@@ -52,6 +58,7 @@ def get_system_info() -> dict[str, Any]:
         "hostname": socket.gethostname(),
         "username": getpass.getuser(),
         "os": f"{platform.system()} {platform.release()} ({platform.version()})",
+        "app_version": _get_app_version(),
         "cpu_count": os.cpu_count() or 1,
         "screen_width": w,
         "screen_height": h,

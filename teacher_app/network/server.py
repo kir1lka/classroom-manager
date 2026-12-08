@@ -53,6 +53,7 @@ class StudentSession:
     screen_height: int
     writer: asyncio.StreamWriter
     classroom_id: str = ""
+    app_version: str = ""
     monitors: list[dict[str, Any]] = field(default_factory=list)
     active_monitor: int = 1
     online: bool = True
@@ -275,6 +276,7 @@ class TeacherServer:
                 screen_height=int(auth_data.get("screen_height") or 1080),
                 writer=writer,
                 classroom_id=matched_room,
+                app_version=str(auth_data.get("app_version") or "").strip(),
                 monitors=list(auth_data.get("monitors") or []),
             )
 

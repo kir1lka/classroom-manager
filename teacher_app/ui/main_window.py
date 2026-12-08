@@ -294,8 +294,13 @@ class StudentCardWidget(GlassFrame):
         self.title_lbl.setToolTip(f"{session.label} ({session.hostname}) — перетащите для смены порядка")
 
         ping_str = f", {session.last_ping_ms:.0f} мс" if session.last_ping_ms is not None else ""
-        meta_raw = f"{session.username} @ {session.ip}{ping_str}"
+        ver_str = f" · v{session.app_version}" if getattr(session, "app_version", "") else ""
+        meta_raw = f"{session.username} @ {session.ip}{ver_str}{ping_str}"
         self.meta_lbl.setText((meta_raw[:meta_lim] + "…") if len(meta_raw) > meta_lim + 1 else meta_raw)
+        self.meta_lbl.setToolTip(
+            f"Пользователь: {session.username} | IP: {session.ip} | "
+            f"Версия агента: {'v' + session.app_version if getattr(session, 'app_version', '') else '≤3.4.2'}"
+        )
 
         win = session.active_window.strip()
         self.window_lbl.setText((win[:win_lim] + "…") if len(win) > win_lim + 1 else (win or "Рабочий стол"))
@@ -2425,14 +2430,79 @@ class TeacherMainWindow(QMainWindow):
             f"Настройки Windows {action_txt} на {ok_cnt} из {len(cids)} ПК", 5000
         )
 
-    async def _update_single_student(self, client_id: str, url: str = "") -> None:
-        self.statusBar().showMessage("Отправка команды автообновления на ПК ученика...", 4000)
-        res = await self.server.trigger_student_update(client_id, url=url)
+    @staticmethod
+    def _format_student_update_line(label: str, ver: str, res: dict[str, Any]) -> tuple[str, str]:
+        """Return (status_kind, human_line) where status_kind is 'updated' | 'uptodate' | 'failed'."""
+        ver_tag = f"v{ver}" if ver else "≤3.4.2"
         if res.get("ok"):
-            detail = res.get("data", {}).get("detail", "Обновление запущено")
-            self.statusBar().showMessage(f"Ученик: {detail}", 5000)
+            data = res.get("data") if isinstance(res.get("data"), dict) else {}
+            if data.get("updated") is False:
+                return "uptodate", f"ℹ️ {label} ({ver_tag}) — уже установлена последняя версия"
+            detail = str(data.get("detail") or "Обновление загружено, агент перезапускается")
+            return "updated", f"✅ {label} ({ver_tag}) — {detail}"
+        err = str(res.get("error") or "Неизвестная ошибка")
+        if "Неизвестная команда" in err:
+            err = "старая версия агента (нет автообновления — обновите 1 раз через установщик)"
+        return "failed", f"❌ {label} ({ver_tag}) — {err}"
+
+    async def _update_single_student(self, client_id: str, url: str = "") -> None:
+        sess = self.server.clients.get(client_id)
+        label = sess.label if sess else client_id
+        ver = sess.app_version if sess else ""
+        self.statusBar().showMessage(f"Обновление {label}...", 6000)
+        res = await self.server.trigger_student_update(client_id, url=url)
+        kind, line = self._format_student_update_line(label, ver, res)
+        if kind == "updated":
+            QMessageBox.information(
+                self,
+                "Обновление ученика",
+                f"{line}\n\nЧерез несколько секунд ПК ученика автоматически перезапустит агент и переподключится с новой версией.",
+            )
+        elif kind == "uptodate":
+            QMessageBox.information(self, "Обновление ученика", line)
         else:
-            QMessageBox.warning(self, "Обновление ученика", f"Ошибка: {res.get('error')}")
+            QMessageBox.warning(self, "Ошибка обновления ученика", line)
+
+    async def _broadcast_student_update(self, url: str) -> None:
+        clients = self._active_clients()
+        if not clients:
+            QMessageBox.information(self, "Обновление учеников", "Нет подключённых учеников онлайн.")
+            return
+        cids = list(clients.keys())
+        labels = {cid: clients[cid].label for cid in cids}
+        versions = {cid: clients[cid].app_version for cid in cids}
+        self.statusBar().showMessage(f"Отправка обновления на {len(cids)} ПК учеников...", 10000)
+        results = await asyncio.gather(*(self.server.trigger_student_update(cid, url=url) for cid in cids))
+
+        lines: list[str] = []
+        updated_cnt = 0
+        uptodate_cnt = 0
+        failed_cnt = 0
+        for cid, res in zip(cids, results):
+            kind, line = self._format_student_update_line(labels[cid], versions[cid], res)
+            lines.append(line)
+            if kind == "updated":
+                updated_cnt += 1
+            elif kind == "uptodate":
+                uptodate_cnt += 1
+            else:
+                failed_cnt += 1
+
+        summary = (
+            f"Итого ({len(cids)} ПК):  "
+            f"✅ Обновляются и перезапускаются: {updated_cnt}   |   "
+            f"ℹ️ Актуальны: {uptodate_cnt}   |   "
+            f"❌ Ошибка / старая версия: {failed_cnt}\n\n"
+            + "\n".join(lines)
+        )
+        self.statusBar().showMessage(
+            f"Обновление учеников: обновляются {updated_cnt}, актуальны {uptodate_cnt}, ошибок {failed_cnt}",
+            7000,
+        )
+        if failed_cnt > 0 and updated_cnt == 0:
+            QMessageBox.warning(self, "Отчёт об обновлении учеников", summary)
+        else:
+            QMessageBox.information(self, "Отчёт об обновлении учеников", summary)
 
     async def _silent_check_updates(self) -> None:
         if not self.config.auto_check_updates:
@@ -2503,16 +2573,6 @@ class TeacherMainWindow(QMainWindow):
         elif clicked == btn_students:
             await self._broadcast_student_update(info.assets.get("ClassroomStudent.exe", ""))
 
-    async def _broadcast_student_update(self, url: str) -> None:
-        cids = list(self._active_clients().keys())
-        if not cids:
-            QMessageBox.information(self, "Обновление учеников", "Нет подключённых учеников онлайн.")
-            return
-        self.statusBar().showMessage(f"Обновление {len(cids)} ПК учеников...", 8000)
-        results = await asyncio.gather(*(self.server.trigger_student_update(cid, url=url) for cid in cids))
-        ok_cnt = sum(1 for r in results if r.get("ok"))
-        self.statusBar().showMessage(f"Автообновление запущено на {ok_cnt} из {len(cids)} ПК", 6000)
-
     async def _ping_and_show_info(self, client_id: str) -> None:
         ping_res = await self.server.ping_client(client_id)
         info_res = await self.server.send_command(client_id, "GET_SYSTEM_INFO", timeout=8.0)
@@ -2527,9 +2587,14 @@ class TeacherMainWindow(QMainWindow):
             if mons
             else f"{d.get('screen_width')}×{d.get('screen_height')}"
         )
+        ver = d.get("app_version") or (
+            self.server.clients[client_id].app_version if client_id in self.server.clients else ""
+        )
+        ver_display = f"v{ver}" if ver else "≤3.4.2 (старая версия)"
         QMessageBox.information(
             self,
             f"Системная информация — {d.get('hostname', client_id)}",
+            f"Версия агента: {ver_display}\n"
             f"Пинг: {rtt} мс\n"
             f"Имя ПК: {d.get('hostname')}\n"
             f"Пользователь: {d.get('username')}\n"

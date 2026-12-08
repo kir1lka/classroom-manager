@@ -121,23 +121,31 @@ def download_and_apply_update(
         ps1_path = Path(tempfile.gettempdir()) / f"clrmgr_update_{pid}.ps1"
         staged_str = str(staged_exe).replace("'", "''")
         target_str = str(current_exe).replace("'", "''")
-        relaunch_ps = f"Start-Process -FilePath '{target_str}'\r\n" if relaunch else ""
+        work_dir_str = str(current_exe.parent).replace("'", "''")
+        relaunch_ps = (
+            f"Start-Process -FilePath '{target_str}' -WorkingDirectory '{work_dir_str}'\r\n"
+            if relaunch
+            else ""
+        )
         script = (
             "$ErrorActionPreference = 'SilentlyContinue'\r\n"
             f"$targetPid = {pid}\r\n"
-            "Wait-Process -Id $targetPid -Timeout 5 -ErrorAction SilentlyContinue\r\n"
-            "if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {\r\n"
-            "  Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue\r\n"
-            "  Start-Sleep -Milliseconds 600\r\n"
-            "}\r\n"
             f"$staged = '{staged_str}'\r\n"
             f"$target = '{target_str}'\r\n"
-            "$replaced = $false\r\n"
-            "for ($i = 0; $i -lt 20; $i++) {\r\n"
+            "Wait-Process -Id $targetPid -Timeout 4 -ErrorAction SilentlyContinue\r\n"
+            "if (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {\r\n"
+            "  Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue\r\n"
+            "}\r\n"
+            "Start-Sleep -Milliseconds 500\r\n"
+            "# Also close any PyInstaller bootloader parent holding the same .exe path\r\n"
+            "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $target } | ForEach-Object {\r\n"
+            "  Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue\r\n"
+            "}\r\n"
+            "Start-Sleep -Milliseconds 400\r\n"
+            "for ($i = 0; $i -lt 25; $i++) {\r\n"
             "  try {\r\n"
             "    if (Test-Path -LiteralPath $staged) {\r\n"
             "      Move-Item -LiteralPath $staged -Destination $target -Force -ErrorAction Stop\r\n"
-            "      $replaced = $true\r\n"
             "      break\r\n"
             "    }\r\n"
             "  } catch {\r\n"

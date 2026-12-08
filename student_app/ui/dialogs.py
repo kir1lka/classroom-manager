@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from shared.config import StudentConfig
 from shared.security import hash_password, verify_password
+from shared.version import APP_VERSION
 from student_app.ui.hotkey import parse_hotkey_string
 from teacher_app.ui.theme import (
     GlassFrame,
@@ -246,13 +247,15 @@ class StudentSettingsDialog(LiquidDialog):
         title_stack = QVBoxLayout()
         title_stack.setSpacing(2)
         hdr_title = QLabel(
-            "Первичная настройка агента" if first_run else "Настройки рабочего места"
+            f"Первичная настройка агента (v{APP_VERSION})"
+            if first_run
+            else f"Настройки рабочего места (v{APP_VERSION})"
         )
         hdr_title.setObjectName("DialogTitle")
         hdr_sub = QLabel(
-            "Укажите параметры класса и задайте пароль защиты агента"
+            f"Classroom Student v{APP_VERSION}  •  Укажите параметры класса и задайте пароль защиты агента"
             if first_run
-            else "Параметры подключения к классу и локальной безопасности"
+            else f"Classroom Student v{APP_VERSION}  •  Параметры подключения к классу и локальной безопасности"
         )
         hdr_sub.setObjectName("PageSubtitle")
         title_stack.addWidget(hdr_title)

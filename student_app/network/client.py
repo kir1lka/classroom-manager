@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from shared.config import StudentConfig, save_config
+from shared.version import APP_VERSION
 from shared.protocol import (
     MessageType,
     ProtocolError,
@@ -290,6 +291,7 @@ class StudentClient:
                     "display_name": self.config.display_name,
                     "username": getpass.getuser(),
                     "os_info": f"{platform.system()} {platform.release()}",
+                    "app_version": APP_VERSION,
                     "screen_width": screen_w,
                     "screen_height": screen_h,
                     "monitors": list_monitors(),

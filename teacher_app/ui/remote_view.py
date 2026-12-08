@@ -933,9 +933,10 @@ class RemoteControlDialog(LiquidDialog):
             mode_str = "ПОКАЗ + УПРАВЛЕНИЕ (курсор преподавателя • клики/клавиатура работают • курсор ученика свободен)"
         else:
             mode_str = "Режим наблюдения (включите «Управление», «Взять на себя», «Показать на ПК» или «Рисовать»)"
+        ver_txt = f"v{self._session.app_version}" if self._session.app_version else "≤3.4.2"
         self.info_label.setText(
             f"ПК: {self._session.hostname}  •  Пользователь: {self._session.username}  •  "
-            f"IP: {self._session.ip}  •  Мониторов: {self._monitor_count}  •  {mode_str}"
+            f"IP: {self._session.ip}  •  Агент: {ver_txt}  •  Мониторов: {self._monitor_count}  •  {mode_str}"
         )
 
     def _apply_stream_settings(self) -> None:
