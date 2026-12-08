@@ -624,23 +624,21 @@ class TeacherSettingsDialog(LiquidDialog):
         draw_row.addWidget(QLabel("Толщина:"))
         draw_row.addWidget(self.draw_width_spin, stretch=1)
 
-        ban_row = QHBoxLayout()
-        ban_row.setSpacing(6)
+        ban_title_row = QHBoxLayout()
+        ban_title_row.setSpacing(8)
         self.lock_title_edit = QLineEdit(config.lock_title or "ЗАБАНЕН")
-        self.lock_title_edit.setPlaceholderText("Заголовок (напр.: ЗАБАНЕН)")
-        self.lock_title_edit.setMaximumWidth(155)
-
-        self.lock_msg_edit = QLineEdit(config.lock_message or "срок бана: 1000 лет")
-        self.lock_msg_edit.setPlaceholderText("Подпись (напр.: Внимание на доску!)")
+        self.lock_title_edit.setPlaceholderText("Заголовок (например: ЗАБАНЕН или САМЫЙ УМНЫЙ ЧИ ШО!?)")
 
         self.lock_color_btn = QPushButton("Цвет")
         self.lock_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lock_color_btn.setFixedHeight(32)
         self.lock_color_btn.clicked.connect(self._pick_lock_color)
 
-        ban_row.addWidget(self.lock_title_edit)
-        ban_row.addWidget(self.lock_msg_edit, stretch=1)
-        ban_row.addWidget(self.lock_color_btn)
+        ban_title_row.addWidget(self.lock_title_edit, stretch=1)
+        ban_title_row.addWidget(self.lock_color_btn)
+
+        self.lock_msg_edit = QLineEdit(config.lock_message or "срок бана: 1000 лет")
+        self.lock_msg_edit.setPlaceholderText("Подпись (например: причина бана: помидор или Внимание на доску!)")
 
         self.auto_update_check = QCheckBox("Автоматически проверять обновления на GitHub при запуске")
         self.auto_update_check.setChecked(bool(config.auto_check_updates))
@@ -648,7 +646,8 @@ class TeacherSettingsDialog(LiquidDialog):
 
         custom_form.addRow("Курсор и подпись:", ptr_row)
         custom_form.addRow("Рисование на ПК:", draw_row)
-        custom_form.addRow("Экран бана:", ban_row)
+        custom_form.addRow("Заголовок бана:", ban_title_row)
+        custom_form.addRow("Текст бана:", self.lock_msg_edit)
         custom_v.addLayout(custom_form)
         custom_v.addWidget(self.auto_update_check)
         layout.addWidget(custom_card)

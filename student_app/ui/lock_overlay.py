@@ -9,6 +9,8 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
+    QFont,
+    QFontMetrics,
     QGuiApplication,
     QLinearGradient,
     QPainter,
@@ -17,7 +19,7 @@ from PySide6.QtGui import (
     QRadialGradient,
     QScreen,
 )
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from teacher_app.ui.theme import make_app_icon
 
@@ -145,6 +147,8 @@ class _SingleMonitorBanWindow(QWidget):
 
         self.title_lbl = QLabel("ЗАБАНЕН")
         self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_lbl.setWordWrap(True)
+        self.title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.title_lbl.setStyleSheet(
             'font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;'
             "font-size: 54px;"
@@ -158,7 +162,7 @@ class _SingleMonitorBanWindow(QWidget):
         self.msg_lbl = QLabel("срок бана: 1000 лет")
         self.msg_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.msg_lbl.setWordWrap(True)
-        self.msg_lbl.setMaximumWidth(900)
+        self.msg_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         self.msg_lbl.setStyleSheet(
             'font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;'
             "font-size: 19px;"
@@ -167,7 +171,7 @@ class _SingleMonitorBanWindow(QWidget):
             "background-color: rgba(255, 69, 58, 0.12);"
             "border: 1px solid rgba(255, 105, 97, 0.34);"
             "border-radius: 16px;"
-            "padding: 8px 24px;"
+            "padding: 10px 26px;"
         )
         layout.addWidget(self.msg_lbl, alignment=Qt.AlignmentFlag.AlignCenter)
 
@@ -175,6 +179,67 @@ class _SingleMonitorBanWindow(QWidget):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor("#000000"))
         painter.end()
+
+    def _layout_ban_texts(self, screen_w: int, title: str, message: str, color: str) -> None:
+        clean_title = (title or "").strip() or "ЗАБАНЕН"
+        c = QColor(color or "#FF453A")
+        if not c.isValid():
+            c = QColor("#FF453A")
+        light = c.lighter(120)
+        self.cross.set_accent_color(c.name())
+
+        # Adaptive title font & width so long titles wrap cleanly instead of clipping
+        title_max_w = max(480, int(screen_w * 0.86))
+        if len(clean_title) > 48:
+            t_px, t_ls = 34, 2
+        elif len(clean_title) > 26:
+            t_px, t_ls = 44, 3
+        else:
+            t_px, t_ls = 54, 5
+        self.title_lbl.setMaximumWidth(title_max_w)
+        self.title_lbl.setStyleSheet(
+            'font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;'
+            f"font-size: {t_px}px;"
+            "font-weight: 900;"
+            f"letter-spacing: {t_ls}px;"
+            "color: #F8FAFC;"
+            "background: transparent;"
+        )
+        self.title_lbl.setText(clean_title)
+
+        # Compute exact pill width & height for message so it NEVER clips vertically or horizontally
+        msg_max_w = max(420, min(980, int(screen_w * 0.80)))
+        msg_px = 19 if len(message) <= 120 else 16
+        pad_x, pad_y = 26, 12
+        self.msg_lbl.setStyleSheet(
+            'font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;'
+            f"font-size: {msg_px}px;"
+            "font-weight: 600;"
+            f"color: {light.name()};"
+            f"background-color: rgba({c.red()}, {c.green()}, {c.blue()}, 0.13);"
+            f"border: 1px solid rgba({light.red()}, {light.green()}, {light.blue()}, 0.36);"
+            "border-radius: 16px;"
+            f"padding: {pad_y}px {pad_x}px;"
+        )
+        probe_font = QFont("Segoe UI")
+        probe_font.setPixelSize(msg_px)
+        probe_font.setWeight(QFont.Weight.DemiBold)
+        fm = QFontMetrics(probe_font)
+        single_w = fm.horizontalAdvance(message) + pad_x * 2 + 18
+        if single_w <= msg_max_w and "\n" not in message:
+            self.msg_lbl.setWordWrap(False)
+            self.msg_lbl.setFixedWidth(single_w)
+            self.msg_lbl.setMinimumHeight(fm.height() + pad_y * 2 + 8)
+            self.msg_lbl.setMaximumHeight(16777215)
+        else:
+            self.msg_lbl.setWordWrap(True)
+            self.msg_lbl.setFixedWidth(msg_max_w)
+            inner_w = max(200, msg_max_w - pad_x * 2 - 8)
+            rect = fm.boundingRect(0, 0, inner_w, 2000, Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignCenter, message)
+            self.msg_lbl.setMinimumHeight(rect.height() + pad_y * 2 + 14)
+            self.msg_lbl.setMaximumHeight(16777215)
+        self.msg_lbl.setText(message)
+        self.msg_lbl.adjustSize()
 
     def show_on_screen(
         self,
@@ -184,24 +249,8 @@ class _SingleMonitorBanWindow(QWidget):
         color: str = "#FF453A",
     ) -> None:
         self._locked = True
-        clean_title = (title or "").strip() or "ЗАБАНЕН"
-        c = QColor(color or "#FF453A")
-        if not c.isValid():
-            c = QColor("#FF453A")
-        light = c.lighter(120)
-        self.cross.set_accent_color(c.name())
-        self.title_lbl.setText(clean_title)
-        self.msg_lbl.setText(message)
-        self.msg_lbl.setStyleSheet(
-            'font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;'
-            "font-size: 19px;"
-            "font-weight: 600;"
-            f"color: {light.name()};"
-            f"background-color: rgba({c.red()}, {c.green()}, {c.blue()}, 0.13);"
-            f"border: 1px solid rgba({light.red()}, {light.green()}, {light.blue()}, 0.36);"
-            "border-radius: 16px;"
-            "padding: 8px 24px;"
-        )
+        scr_w = screen.geometry().width() if screen is not None else 1920
+        self._layout_ban_texts(scr_w, title, message, color)
 
         if screen is None:
             self.showFullScreen()
