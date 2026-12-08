@@ -49,7 +49,9 @@ from teacher_app.ui.theme import (
 
 GITHUB_REPO_URL = "https://github.com/kir1lka/classroom-manager"
 GITHUB_RELEASES_URL = "https://github.com/kir1lka/classroom-manager/releases"
-INSTALLER_VERSION = "v3.3.1"
+from shared.version import APP_VERSION
+
+INSTALLER_VERSION = f"v{APP_VERSION}"
 
 USEFUL_COMMANDS: list[tuple[str, str, str]] = [
     (

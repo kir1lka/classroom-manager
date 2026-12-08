@@ -489,13 +489,36 @@ class TeacherServer:
             timeout=timeout + 5.0,
         )
 
-    async def lock_screen(self, client_id: str, message: str = "(срок бана: 1000 лет)") -> dict[str, Any]:
-        res = await self.send_command(client_id, "LOCK_SCREEN", {"message": message}, timeout=10.0)
+    async def lock_screen(
+        self,
+        client_id: str,
+        message: str | None = None,
+        title: str | None = None,
+        color: str | None = None,
+    ) -> dict[str, Any]:
+        payload = {
+            "message": message if message is not None else (self.config.lock_message or "срок бана: 1000 лет"),
+            "title": title if title is not None else (self.config.lock_title or "ЗАБАНЕН"),
+            "color": color if color is not None else (self.config.lock_color or "#FF453A"),
+        }
+        res = await self.send_command(client_id, "LOCK_SCREEN", payload, timeout=10.0)
         if res.get("ok") and client_id in self.clients:
             self.clients[client_id].locked = True
             if self.on_client_updated:
                 self.on_client_updated(self.clients[client_id])
         return res
+
+    async def set_student_restrictions(self, client_id: str, enabled: bool) -> dict[str, Any]:
+        logger.info("Audit: setting Windows restrictions=%s on %s", enabled, client_id)
+        return await self.send_command(
+            client_id, "RESTRICT_SETTINGS", {"enabled": bool(enabled)}, timeout=10.0
+        )
+
+    async def trigger_student_update(self, client_id: str, url: str = "") -> dict[str, Any]:
+        logger.info("Audit: triggering self-update on %s", client_id)
+        return await self.send_command(
+            client_id, "SELF_UPDATE", {"url": url}, timeout=90.0
+        )
 
     async def unlock_screen(self, client_id: str) -> dict[str, Any]:
         res = await self.send_command(client_id, "UNLOCK_SCREEN", timeout=10.0)

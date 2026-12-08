@@ -35,6 +35,8 @@ from PySide6.QtWidgets import (
 )
 
 from shared.config import TeacherConfig, save_config
+from shared.updater import ReleaseInfo, check_latest_release, download_and_apply_update
+from shared.version import APP_VERSION
 from student_app.handlers.screen_capture import list_monitors
 from teacher_app.network.discovery import get_local_ipv4_addresses
 from teacher_app.network.mcp_server import ClassroomMCPServer, build_mcp_client_config, generate_mcp_token
@@ -484,6 +486,10 @@ class StudentCardWidget(GlassFrame):
                 ("powershell", "terminal", t.text, "Открыть PowerShell для этого ПК"),
                 ("ping", "pulse", t.text, "Пинг и системная информация"),
                 ("sep", "", "", ""),
+                ("restrict_on", "shield", t.warning, "Запретить настройки Windows и Диспетчер задач"),
+                ("restrict_off", "unlock", t.success, "Разрешить настройки Windows"),
+                ("update_student", "refresh", t.accent, "Обновить агент ученика (GitHub)"),
+                ("sep", "", "", ""),
                 ("power_lock_os", "lock", t.warning, "Питание: Заблокировать Windows"),
                 ("power_reboot", "refresh", t.warning, "Питание: Перезагрузить ПК"),
                 ("power_shutdown", "power", t.danger, "Питание: Выключить ПК"),
@@ -710,6 +716,32 @@ class TeacherMainWindow(QMainWindow):
         lock_all_row.addWidget(self.btn_lock_all, stretch=1)
         lock_all_row.addWidget(self.btn_unlock_all, stretch=1)
         sb.addLayout(lock_all_row)
+
+        policy_row = QHBoxLayout()
+        policy_row.setSpacing(8)
+        self.btn_restrict_menu = QPushButton("Защита ПК ▾")
+        self.btn_restrict_menu.setIconSize(QSize(15, 15))
+        self.btn_restrict_menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_restrict_menu.setToolTip("Запретить/разрешить ученикам вход в Параметры Windows и Диспетчер задач")
+        restrict_menu = QMenu(self)
+        act_ron = QAction("Запретить настройки Windows всем", self)
+        act_ron.triggered.connect(lambda: _spawn_task(self._broadcast_restrictions(True)))
+        act_roff = QAction("Разрешить настройки Windows всем", self)
+        act_roff.triggered.connect(lambda: _spawn_task(self._broadcast_restrictions(False)))
+        restrict_menu.addAction(act_ron)
+        restrict_menu.addAction(act_roff)
+        self.btn_restrict_menu.setMenu(restrict_menu)
+
+        self.btn_updates = QPushButton(f"v{APP_VERSION}")
+        self.btn_updates.setIconSize(QSize(15, 15))
+        self.btn_updates.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_updates.setToolTip("Проверить и установить обновления учителя и учеников")
+        self.btn_updates.clicked.connect(lambda: _spawn_task(self._check_updates_interactive()))
+        self._latest_release: ReleaseInfo | None = None
+
+        policy_row.addWidget(self.btn_restrict_menu, stretch=1)
+        policy_row.addWidget(self.btn_updates, stretch=1)
+        sb.addLayout(policy_row)
 
         sb.addStretch(1)
 
@@ -1437,6 +1469,9 @@ class TeacherMainWindow(QMainWindow):
         self.btn_files.setIcon(_themed_icon("send_file", t.text, dim, size=17))
         self.btn_lock_all.setIcon(_themed_icon("lock", t.danger, dim, size=16))
         self.btn_unlock_all.setIcon(_themed_icon("unlock", t.text, dim, size=16))
+        self.btn_restrict_menu.setIcon(_themed_icon("shield", t.warning, dim, size=15))
+        upd_col = "#FFFFFF" if self.btn_updates.property("accent") == "success" else t.accent
+        self.btn_updates.setIcon(_themed_icon("refresh", upd_col, dim, size=15))
 
         # Connection pod & bottom bar
         secret_icon = "eye_off" if self.secret_toggle_btn.isChecked() else "eye"
@@ -1630,6 +1665,7 @@ class TeacherMainWindow(QMainWindow):
                 f"Сервер активен, TLS-порт {self.server.bound_port}, "
                 f"автопоиск LAN {'ВКЛ' if self.config.discovery_enabled else 'ВЫКЛ'}"
             )
+            _spawn_task(self._silent_check_updates())
         except OSError as exc:
             QMessageBox.critical(
                 self,
@@ -2310,9 +2346,15 @@ class TeacherMainWindow(QMainWindow):
         elif action == "demo_config":
             self._open_demo_settings_dialog(preselected_ids=[client_id])
         elif action == "lock":
-            _spawn_task(self.server.lock_screen(client_id, self.config.lock_message or "срок бана: 1000 лет"))
+            _spawn_task(self.server.lock_screen(client_id))
         elif action == "unlock":
             _spawn_task(self.server.unlock_screen(client_id))
+        elif action == "restrict_on":
+            _spawn_task(self._apply_restrictions_single(client_id, True))
+        elif action == "restrict_off":
+            _spawn_task(self._apply_restrictions_single(client_id, False))
+        elif action == "update_student":
+            _spawn_task(self._update_single_student(client_id))
         elif action == "send_file":
             self._open_file_transfer(preselected_id=client_id)
         elif action == "message":
@@ -2350,9 +2392,117 @@ class TeacherMainWindow(QMainWindow):
     async def _broadcast_lock(self, lock: bool) -> None:
         for cid in list(self._active_clients().keys()):
             if lock:
-                await self.server.lock_screen(cid, self.config.lock_message or "срок бана: 1000 лет")
+                await self.server.lock_screen(cid)
             else:
                 await self.server.unlock_screen(cid)
+
+    async def _apply_restrictions_single(self, client_id: str, enabled: bool) -> None:
+        res = await self.server.set_student_restrictions(client_id, enabled)
+        if res.get("ok"):
+            detail = res.get("data", {}).get("detail", "Применено")
+            self.statusBar().showMessage(f"{detail}", 5000)
+        else:
+            QMessageBox.warning(self, "Защита ПК", f"Не удалось применить: {res.get('error')}")
+
+    async def _broadcast_restrictions(self, enabled: bool) -> None:
+        cids = list(self._active_clients().keys())
+        if not cids:
+            self.statusBar().showMessage("Нет подключённых учеников", 3000)
+            return
+        results = await asyncio.gather(
+            *(self.server.set_student_restrictions(cid, enabled) for cid in cids)
+        )
+        ok_cnt = sum(1 for r in results if r.get("ok"))
+        action_txt = "заблокированы" if enabled else "разрешены"
+        self.statusBar().showMessage(
+            f"Настройки Windows {action_txt} на {ok_cnt} из {len(cids)} ПК", 5000
+        )
+
+    async def _update_single_student(self, client_id: str, url: str = "") -> None:
+        self.statusBar().showMessage("Отправка команды автообновления на ПК ученика...", 4000)
+        res = await self.server.trigger_student_update(client_id, url=url)
+        if res.get("ok"):
+            detail = res.get("data", {}).get("detail", "Обновление запущено")
+            self.statusBar().showMessage(f"Ученик: {detail}", 5000)
+        else:
+            QMessageBox.warning(self, "Обновление ученика", f"Ошибка: {res.get('error')}")
+
+    async def _silent_check_updates(self) -> None:
+        if not self.config.auto_check_updates:
+            return
+        has_upd, info, _err = await asyncio.to_thread(check_latest_release, APP_VERSION)
+        if has_upd and info is not None:
+            self._latest_release = info
+            self.btn_updates.setText(f"Обновить v{info.version}")
+            self.btn_updates.setProperty("accent", "success")
+            self.btn_updates.setIcon(_themed_icon("refresh", "#FFFFFF", get_tokens(self.config.theme).text_muted, size=15))
+            self.btn_updates.style().unpolish(self.btn_updates)
+            self.btn_updates.style().polish(self.btn_updates)
+            self.statusBar().showMessage(f"Доступно обновление Classroom Manager v{info.version}", 6000)
+
+    async def _check_updates_interactive(self) -> None:
+        self.statusBar().showMessage("Проверка обновлений на GitHub...", 3000)
+        has_upd, info, err = await asyncio.to_thread(check_latest_release, APP_VERSION)
+        if err:
+            QMessageBox.warning(self, "Проверка обновлений", f"Не удалось проверить обновления:\n{err}")
+            return
+        if info is None:
+            return
+        self._latest_release = info
+        if not has_upd:
+            reply = QMessageBox.question(
+                self,
+                "Обновления",
+                f"У вас уже установлена последняя версия (v{APP_VERSION}).\n\n"
+                f"Хотите всё равно отправить команду автообновления всем подключённым ученикам ({len(self._active_clients())} ПК)?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                await self._broadcast_student_update(info.assets.get("ClassroomStudent.exe", ""))
+            return
+
+        msg = QMessageBox(self)
+        msg.setWindowTitle(f"Доступно обновление v{info.version}")
+        msg.setIcon(QMessageBox.Icon.Information)
+        notes_preview = (info.notes[:600] + "…") if len(info.notes) > 600 else info.notes
+        msg.setText(
+            f"Доступна новая версия Classroom Manager v{info.version} (текущая: v{APP_VERSION}).\n\n"
+            f"{notes_preview}"
+        )
+        btn_teacher = msg.addButton("Обновить учителя сейчас", QMessageBox.ButtonRole.AcceptRole)
+        btn_students = msg.addButton(
+            f"Обновить всех учеников ({len(self._active_clients())})",
+            QMessageBox.ButtonRole.ActionRole,
+        )
+        msg.addButton("Позже", QMessageBox.ButtonRole.RejectRole)
+        msg.exec()
+
+        clicked = msg.clickedButton()
+        if clicked == btn_teacher:
+            t_url = info.assets.get("ClassroomTeacher.exe", "")
+            self.statusBar().showMessage("Скачивание ClassroomTeacher.exe...", 10000)
+            res = await asyncio.to_thread(download_and_apply_update, t_url, None, True)
+            if res.get("ok"):
+                QMessageBox.information(
+                    self,
+                    "Обновление готово",
+                    "Новая версия скачана. Приложение сейчас закроется и перезапустится автоматически!",
+                )
+                QApplication.quit()
+            else:
+                QMessageBox.warning(self, "Ошибка обновления", str(res.get("error", "Неизвестная ошибка")))
+        elif clicked == btn_students:
+            await self._broadcast_student_update(info.assets.get("ClassroomStudent.exe", ""))
+
+    async def _broadcast_student_update(self, url: str) -> None:
+        cids = list(self._active_clients().keys())
+        if not cids:
+            QMessageBox.information(self, "Обновление учеников", "Нет подключённых учеников онлайн.")
+            return
+        self.statusBar().showMessage(f"Обновление {len(cids)} ПК учеников...", 8000)
+        results = await asyncio.gather(*(self.server.trigger_student_update(cid, url=url) for cid in cids))
+        ok_cnt = sum(1 for r in results if r.get("ok"))
+        self.statusBar().showMessage(f"Автообновление запущено на {ok_cnt} из {len(cids)} ПК", 6000)
 
     async def _ping_and_show_info(self, client_id: str) -> None:
         ping_res = await self.server.ping_client(client_id)

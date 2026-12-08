@@ -29,7 +29,7 @@ from teacher_app.ui.theme import (
 
 class StudentSignals(QObject):
     state_changed = Signal(str, str)
-    lock_screen = Signal(str)
+    lock_screen = Signal(str, str, str)
     unlock_screen = Signal()
     show_message = Signal(str, str)
     demo_control = Signal(bool, str, bool)
@@ -37,6 +37,7 @@ class StudentSignals(QObject):
     teacher_pointer = Signal(object)
     draw_event = Signal(object)
     hotkey_triggered = Signal()
+    self_update_exit = Signal()
 
 
 class StudentTrayAgent(QObject):
@@ -66,6 +67,7 @@ class StudentTrayAgent(QObject):
         self.signals.teacher_pointer.connect(self._on_teacher_pointer)
         self.signals.draw_event.connect(self._on_draw_event)
         self.signals.hotkey_triggered.connect(self._open_protected_settings)
+        self.signals.self_update_exit.connect(lambda: self._schedule(self._shutdown()))
 
         self.lock_overlay = ScreenLockOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
         self.demo_overlay = DemoViewerOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
@@ -76,6 +78,7 @@ class StudentTrayAgent(QObject):
             on_lock_screen=self.signals.lock_screen.emit,
             on_unlock_screen=self.signals.unlock_screen.emit,
             on_show_message=self.signals.show_message.emit,
+            on_self_update_exit=self.signals.self_update_exit.emit,
         )
         self.client = StudentClient(
             config=config,
@@ -139,9 +142,9 @@ class StudentTrayAgent(QObject):
         self.status_action.setText(label)
         self.tray.setToolTip(f"Classroom Student — {label}")
 
-    def _on_lock_screen(self, message: str) -> None:
+    def _on_lock_screen(self, message: str, title: str = "ЗАБАНЕН", color: str = "#FF453A") -> None:
         self.lock_overlay.set_hotkey_hint(self.config.hotkey or "Ctrl+Alt+Shift+M")
-        self.lock_overlay.lock(message)
+        self.lock_overlay.lock(message, title=title, color=color)
 
     def _on_unlock_screen(self) -> None:
         self.lock_overlay.unlock()

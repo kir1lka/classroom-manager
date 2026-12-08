@@ -797,3 +797,23 @@ async def test_teacher_pointer_and_takeover_input_block(tmp_path: Path) -> None:
         set_local_input_blocked(False)
         await client.stop()
         await server.stop()
+
+
+def test_updater_version_comparison_and_custom_ban_router() -> None:
+    from shared.updater import is_newer_version, parse_version
+
+    assert parse_version("v3.4.0") == (3, 4, 0)
+    assert is_newer_version("v3.5.0", "3.4.0") is True
+    assert is_newer_version("3.4.0", "3.4.0") is False
+    assert is_newer_version("3.3.9", "3.4.0") is False
+
+    received: list[tuple[str, str, str]] = []
+    router = CommandRouter(on_lock_screen=lambda m, t, c: received.append((m, t, c)))
+    res = asyncio.run(
+        router.dispatch(
+            "LOCK_SCREEN",
+            {"message": "Внимание на доску!", "title": "СТОП", "color": "#0A84FF"},
+        )
+    )
+    assert res["ok"] is True
+    assert received == [("Внимание на доску!", "СТОП", "#0A84FF")]

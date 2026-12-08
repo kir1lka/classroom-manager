@@ -140,3 +140,41 @@ def execute_power_action(action: str) -> dict[str, Any]:
         return {"ok": True, "detail": "Отмена выключения/перезагрузки отправлена"}
 
     return {"ok": False, "detail": f"Неизвестное действие питания: {action}"}
+
+
+_POLICY_ENTRIES: list[tuple[str, str]] = [
+    (r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "NoControlPanel"),
+    (r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "NoRun"),
+    (r"Software\Microsoft\Windows\CurrentVersion\Policies\System", "DisableTaskMgr"),
+    (r"Software\Microsoft\Windows\CurrentVersion\Policies\System", "DisableRegistryTools"),
+]
+
+
+def set_student_windows_restrictions(enabled: bool) -> dict[str, Any]:
+    """Enable or disable Windows user-level policies blocking Settings, Control Panel, Task Manager & Regedit."""
+    if sys.platform != "win32":
+        return {"ok": True, "restricted": bool(enabled), "detail": "Non-Windows (simulated)"}
+    import winreg
+
+    try:
+        for subkey, val_name in _POLICY_ENTRIES:
+            if enabled:
+                with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.SetValueEx(key, val_name, 0, winreg.REG_DWORD, 1)
+            else:
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                        try:
+                            winreg.DeleteValue(key, val_name)
+                        except FileNotFoundError:
+                            pass
+                except FileNotFoundError:
+                    pass
+        msg = (
+            "Настройки Windows, Панель управления, Диспетчер задач и Win+R заблокированы"
+            if enabled
+            else "Ограничения настроек Windows сняты"
+        )
+        return {"ok": True, "restricted": bool(enabled), "detail": msg}
+    except Exception as exc:
+        return {"ok": False, "restricted": False, "detail": str(exc)}

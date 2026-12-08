@@ -10,7 +10,9 @@ from student_app.handlers.system_ops import (
     execute_power_action,
     get_system_info,
     run_powershell,
+    set_student_windows_restrictions,
 )
+from shared.updater import check_latest_release, download_and_apply_update
 
 logger = logging.getLogger("classroom_manager.student.router")
 
@@ -20,13 +22,15 @@ class CommandRouter:
 
     def __init__(
         self,
-        on_lock_screen: Callable[[str], None] | None = None,
+        on_lock_screen: Callable[[str, str, str], None] | None = None,
         on_unlock_screen: Callable[[], None] | None = None,
         on_show_message: Callable[[str, str], None] | None = None,
+        on_self_update_exit: Callable[[], None] | None = None,
     ) -> None:
         self.on_lock_screen = on_lock_screen
         self.on_unlock_screen = on_unlock_screen
         self.on_show_message = on_show_message
+        self.on_self_update_exit = on_self_update_exit
         self.screen_locked = False
 
     async def dispatch(self, command: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -46,9 +50,14 @@ class CommandRouter:
 
             if cmd == "LOCK_SCREEN":
                 message = str(params.get("message") or "(срок бана: 1000 лет)")
+                title = str(params.get("title") or "ЗАБАНЕН")
+                color = str(params.get("color") or "#FF453A")
                 self.screen_locked = True
                 if self.on_lock_screen:
-                    self.on_lock_screen(message)
+                    try:
+                        self.on_lock_screen(message, title, color)
+                    except TypeError:
+                        self.on_lock_screen(message)  # type: ignore[call-arg]
                 return {"ok": True, "data": {"locked": True}}
 
             if cmd == "UNLOCK_SCREEN":
@@ -56,6 +65,35 @@ class CommandRouter:
                 if self.on_unlock_screen:
                     self.on_unlock_screen()
                 return {"ok": True, "data": {"locked": False}}
+
+            if cmd == "RESTRICT_SETTINGS":
+                enabled = bool(params.get("enabled", True))
+                res = set_student_windows_restrictions(enabled)
+                return {
+                    "ok": bool(res.get("ok")),
+                    "data": res,
+                    "error": "" if res.get("ok") else str(res.get("detail", "")),
+                }
+
+            if cmd == "SELF_UPDATE":
+                import asyncio
+
+                url = str(params.get("url") or "").strip()
+                if not url:
+                    has_upd, info, err = await asyncio.to_thread(check_latest_release)
+                    if err:
+                        return {"ok": False, "error": err}
+                    if not has_upd or info is None:
+                        return {"ok": True, "data": {"updated": False, "detail": "Уже установлена последняя версия"}}
+                    url = info.assets.get("ClassroomStudent.exe", "")
+                res = await asyncio.to_thread(download_and_apply_update, url, None, True)
+                if res.get("ok") and self.on_self_update_exit:
+                    asyncio.get_running_loop().call_later(0.8, self.on_self_update_exit)
+                return {
+                    "ok": bool(res.get("ok")),
+                    "data": res,
+                    "error": str(res.get("error", "")),
+                }
 
             if cmd == "POWER_ACTION":
                 action = str(params.get("action", ""))

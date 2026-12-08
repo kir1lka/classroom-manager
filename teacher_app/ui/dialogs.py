@@ -572,6 +572,7 @@ class TeacherSettingsDialog(LiquidDialog):
 
         self._pointer_color = config.pointer_color or "#FF2E93"
         self._draw_color = config.draw_color or "#FF2E93"
+        self._lock_color = config.lock_color or "#FF453A"
 
         ptr_row = QHBoxLayout()
         ptr_row.setSpacing(6)
@@ -623,13 +624,33 @@ class TeacherSettingsDialog(LiquidDialog):
         draw_row.addWidget(QLabel("Толщина:"))
         draw_row.addWidget(self.draw_width_spin, stretch=1)
 
+        ban_row = QHBoxLayout()
+        ban_row.setSpacing(6)
+        self.lock_title_edit = QLineEdit(config.lock_title or "ЗАБАНЕН")
+        self.lock_title_edit.setPlaceholderText("Заголовок (напр.: ЗАБАНЕН)")
+        self.lock_title_edit.setMaximumWidth(155)
+
         self.lock_msg_edit = QLineEdit(config.lock_message or "срок бана: 1000 лет")
-        self.lock_msg_edit.setPlaceholderText("Например: Внимание на доску! или срок бана: 1000 лет")
+        self.lock_msg_edit.setPlaceholderText("Подпись (напр.: Внимание на доску!)")
+
+        self.lock_color_btn = QPushButton("Цвет")
+        self.lock_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lock_color_btn.setFixedHeight(32)
+        self.lock_color_btn.clicked.connect(self._pick_lock_color)
+
+        ban_row.addWidget(self.lock_title_edit)
+        ban_row.addWidget(self.lock_msg_edit, stretch=1)
+        ban_row.addWidget(self.lock_color_btn)
+
+        self.auto_update_check = QCheckBox("Автоматически проверять обновления на GitHub при запуске")
+        self.auto_update_check.setChecked(bool(config.auto_check_updates))
+        self.auto_update_check.setCursor(Qt.CursorShape.PointingHandCursor)
 
         custom_form.addRow("Курсор и подпись:", ptr_row)
         custom_form.addRow("Рисование на ПК:", draw_row)
-        custom_form.addRow("Текст блокировки:", self.lock_msg_edit)
+        custom_form.addRow("Экран бана:", ban_row)
         custom_v.addLayout(custom_form)
+        custom_v.addWidget(self.auto_update_check)
         layout.addWidget(custom_card)
 
         self._refresh_color_buttons()
@@ -696,6 +717,7 @@ class TeacherSettingsDialog(LiquidDialog):
         for btn, hex_col, label in (
             (self.ptr_color_btn, self._pointer_color, "Цвет"),
             (self.draw_color_btn, self._draw_color, "Цвет линии"),
+            (self.lock_color_btn, self._lock_color, "Цвет"),
         ):
             c = QColor(hex_col)
             txt = "#000000" if c.lightness() > 165 else "#FFFFFF"
@@ -720,6 +742,12 @@ class TeacherSettingsDialog(LiquidDialog):
         chosen = QColorDialog.getColor(QColor(self._draw_color), self, "Цвет рисования на экране")
         if chosen.isValid():
             self._draw_color = chosen.name()
+            self._refresh_color_buttons()
+
+    def _pick_lock_color(self) -> None:
+        chosen = QColorDialog.getColor(QColor(self._lock_color), self, "Акцентный цвет экрана бана")
+        if chosen.isValid():
+            self._lock_color = chosen.name()
             self._refresh_color_buttons()
 
     def _toggle_pwd_fields(self, visible: bool, btn: QPushButton) -> None:
@@ -775,7 +803,10 @@ class TeacherSettingsDialog(LiquidDialog):
         self.config.draw_color = self._draw_color
         self.config.draw_fade_seconds = float(self.draw_fade_spin.value())
         self.config.draw_width = int(self.draw_width_spin.value())
+        self.config.lock_title = self.lock_title_edit.text().strip() or "ЗАБАНЕН"
         self.config.lock_message = self.lock_msg_edit.text().strip() or "срок бана: 1000 лет"
+        self.config.lock_color = self._lock_color
+        self.config.auto_check_updates = self.auto_update_check.isChecked()
         self.accept()
 
 

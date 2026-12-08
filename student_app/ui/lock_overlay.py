@@ -32,12 +32,21 @@ def _normalize_ban_message(message: str) -> str:
 
 
 class _RedCrossWidget(QWidget):
-    """Draws a radial crimson ambient glow, frosted glass ring, and rounded red X cross."""
+    """Draws a radial ambient glow, frosted glass ring, and rounded X cross in the chosen ban color."""
 
-    def __init__(self, size: int = 220, parent=None) -> None:
+    def __init__(self, size: int = 220, parent=None, accent_color: str = "#FF453A") -> None:
         super().__init__(parent)
+        self._accent = QColor(accent_color)
+        if not self._accent.isValid():
+            self._accent = QColor("#FF453A")
         self.setFixedSize(size, size)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    def set_accent_color(self, accent_color: str) -> None:
+        c = QColor(accent_color)
+        if c.isValid():
+            self._accent = c
+            self.update()
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
@@ -47,21 +56,23 @@ class _RedCrossWidget(QWidget):
         h = float(self.height())
         center = QPointF(w * 0.5, h * 0.5)
         outer_r = min(w, h) * 0.5
+        base = self._accent
+        light = base.lighter(120)
 
-        # 1. Soft radial crimson ambient glow fading smoothly to transparent
+        # 1. Soft radial ambient glow fading smoothly to transparent
         glow = QRadialGradient(center, outer_r)
-        glow.setColorAt(0.0, QColor(255, 69, 58, 61))  # rgba(255, 69, 58, 0.24)
-        glow.setColorAt(0.55, QColor(255, 69, 58, 22))
-        glow.setColorAt(1.0, QColor(255, 69, 58, 0))
+        glow.setColorAt(0.0, QColor(base.red(), base.green(), base.blue(), 61))
+        glow.setColorAt(0.55, QColor(base.red(), base.green(), base.blue(), 22))
+        glow.setColorAt(1.0, QColor(base.red(), base.green(), base.blue(), 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(glow)
         painter.drawEllipse(QRectF(0.0, 0.0, w, h))
 
-        # 2. Frosted dark-crimson glass ring
+        # 2. Frosted tinted glass ring
         inset = w * 0.165
         ring_rect = QRectF(inset, inset, w - 2.0 * inset, h - 2.0 * inset)
-        painter.setBrush(QColor(255, 69, 58, 26))  # rgba(255, 69, 58, 0.10)
-        painter.setPen(QPen(QColor(255, 105, 97, 115), 1.5))  # rgba(255, 105, 97, 0.45)
+        painter.setBrush(QColor(base.red(), base.green(), base.blue(), 26))
+        painter.setPen(QPen(QColor(light.red(), light.green(), light.blue(), 115), 1.5))
         painter.drawEllipse(ring_rect)
 
         # Subtle top glass specular highlight inside the ring
@@ -77,7 +88,7 @@ class _RedCrossWidget(QWidget):
         sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
         painter.fillPath(ring_path, sheen)
 
-        # 3. Razor-sharp rounded red X cross with soft crimson bloom
+        # 3. Razor-sharp rounded X cross with soft bloom
         pad = w * 0.345
         p1 = QPointF(pad, pad)
         p2 = QPointF(w - pad, h - pad)
@@ -85,7 +96,7 @@ class _RedCrossWidget(QWidget):
         p4 = QPointF(pad, h - pad)
 
         bloom_pen = QPen(
-            QColor(255, 69, 58, 65),
+            QColor(base.red(), base.green(), base.blue(), 65),
             w * 0.105,
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
@@ -95,7 +106,7 @@ class _RedCrossWidget(QWidget):
         painter.drawLine(p3, p4)
 
         cross_pen = QPen(
-            QColor("#FF453A"),
+            base,
             w * 0.068,
             Qt.PenStyle.SolidLine,
             Qt.PenCapStyle.RoundCap,
@@ -165,9 +176,32 @@ class _SingleMonitorBanWindow(QWidget):
         painter.fillRect(self.rect(), QColor("#000000"))
         painter.end()
 
-    def show_on_screen(self, screen: QScreen | None, message: str) -> None:
+    def show_on_screen(
+        self,
+        screen: QScreen | None,
+        message: str,
+        title: str = "ЗАБАНЕН",
+        color: str = "#FF453A",
+    ) -> None:
         self._locked = True
+        clean_title = (title or "").strip() or "ЗАБАНЕН"
+        c = QColor(color or "#FF453A")
+        if not c.isValid():
+            c = QColor("#FF453A")
+        light = c.lighter(120)
+        self.cross.set_accent_color(c.name())
+        self.title_lbl.setText(clean_title)
         self.msg_lbl.setText(message)
+        self.msg_lbl.setStyleSheet(
+            'font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;'
+            "font-size: 19px;"
+            "font-weight: 600;"
+            f"color: {light.name()};"
+            f"background-color: rgba({c.red()}, {c.green()}, {c.blue()}, 0.13);"
+            f"border: 1px solid rgba({light.red()}, {light.green()}, {light.blue()}, 0.36);"
+            "border-radius: 16px;"
+            "padding: 8px 24px;"
+        )
 
         if screen is None:
             self.showFullScreen()
@@ -219,15 +253,26 @@ class _SingleMonitorBanWindow(QWidget):
 
 
 class ScreenLockOverlay(_SingleMonitorBanWindow):
-    """Multi-monitor ban controller: covers primary screen itself and spawns one window per extra screen."""
+    """Multi-monitor ban controller: covers every physical screen and blocks Win/Alt+Tab/mouse input."""
 
     def __init__(self, hotkey_hint: str = "Ctrl+Alt+Shift+M") -> None:
         super().__init__(None)
         self._extra_overlays: list[_SingleMonitorBanWindow] = []
+        self._topmost_timer = QTimer(self)
+        self._topmost_timer.setInterval(500)
+        self._topmost_timer.timeout.connect(self._keep_on_top)
 
     def set_hotkey_hint(self, _hotkey: str) -> None:
         # Intentionally hidden on the lock screen so students cannot see the admin hotkey
         pass
+
+    def _keep_on_top(self) -> None:
+        if not self._locked:
+            self._topmost_timer.stop()
+            return
+        self.raise_()
+        for ov in self._extra_overlays:
+            ov.raise_()
 
     def _clear_extra_overlays(self) -> None:
         for overlay in self._extra_overlays:
@@ -235,28 +280,44 @@ class ScreenLockOverlay(_SingleMonitorBanWindow):
             overlay.deleteLater()
         self._extra_overlays.clear()
 
-    def lock(self, message: str = "срок бана: 1000 лет") -> None:
+    def lock(
+        self,
+        message: str = "срок бана: 1000 лет",
+        title: str = "ЗАБАНЕН",
+        color: str = "#FF453A",
+    ) -> None:
+        from student_app.handlers.remote_input import set_local_input_blocked
+
         clean = _normalize_ban_message(message)
         self._clear_extra_overlays()
 
+        # Block physical Win, Alt+Tab, Alt+F4, Ctrl+Esc, mouse & keyboard while banned
+        set_local_input_blocked(True)
+
         screens = QGuiApplication.screens()
         if not screens:
-            self.show_on_screen(None, clean)
+            self.show_on_screen(None, clean, title=title, color=color)
             self.activateWindow()
+            self._topmost_timer.start()
             return
 
         # Primary monitor handled by self
-        self.show_on_screen(screens[0], clean)
+        self.show_on_screen(screens[0], clean, title=title, color=color)
 
         # Every secondary monitor gets its own dedicated centered ban window
         for scr in screens[1:]:
             extra = _SingleMonitorBanWindow(None)
-            extra.show_on_screen(scr, clean)
+            extra.show_on_screen(scr, clean, title=title, color=color)
             self._extra_overlays.append(extra)
 
         self.raise_()
         self.activateWindow()
+        self._topmost_timer.start()
 
     def unlock(self) -> None:
+        from student_app.handlers.remote_input import set_local_input_blocked
+
+        self._topmost_timer.stop()
         self._clear_extra_overlays()
         self.hide_overlay()
+        set_local_input_blocked(False)

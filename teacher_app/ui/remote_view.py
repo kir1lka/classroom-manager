@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import sys
+import threading
 import time
 import uuid
+from ctypes import wintypes
 from typing import Any, Callable
 
-from PySide6.QtCore import QEvent, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QKeyEvent, QMouseEvent, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -81,6 +85,129 @@ QUALITY_PRESETS: list[tuple[str, int, int, float, bool]] = [
     ("HD Чёткий 30 FPS (1080p, 88%)", 1920, 88, 30.0, False),
     ("Ультра 1:1 (Оригинал, 95%)", 0, 95, 15.0, False),
 ]
+
+
+class _SystemKeyBridge(QObject):
+    """Thread-safe Qt signal bridge for forwarding OS-intercepted keys (Win, Alt+Tab, etc.)."""
+
+    key_event = Signal(dict)
+
+
+class _TeacherSystemKeyHook:
+    """Temporarily captures OS-reserved keys (Win, Alt+Tab, Alt+F4, Ctrl+Esc, PrintScreen) while
+    the Teacher's RemoteControlDialog is focused and active, forwarding them straight to the student PC.
+    """
+
+    def __init__(self, on_event: Callable[[dict[str, Any]], None]) -> None:
+        self._bridge = _SystemKeyBridge()
+        self._bridge.key_event.connect(on_event)
+        self._lock = threading.Lock()
+        self._active = False
+        self._thread: threading.Thread | None = None
+        self._thread_id = 0
+        self._proc = None
+
+    def set_active(self, enabled: bool) -> None:
+        if sys.platform != "win32":
+            self._active = bool(enabled)
+            return
+        with self._lock:
+            if enabled:
+                if self._active:
+                    return
+                self._active = True
+                self._thread = threading.Thread(
+                    target=self._loop, name="TeacherSystemKeyHook", daemon=True
+                )
+                self._thread.start()
+            else:
+                if not self._active:
+                    return
+                self._active = False
+                if self._thread_id:
+                    try:
+                        ctypes.windll.user32.PostThreadMessageW(self._thread_id, 0x0012, 0, 0)
+                    except Exception:
+                        pass
+                t = self._thread
+                self._thread = None
+                self._thread_id = 0
+                if t is not None and t.is_alive():
+                    t.join(timeout=1.0)
+
+    def _loop(self) -> None:
+        ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+        class KBDLLHOOKSTRUCT(ctypes.Structure):
+            _fields_ = [
+                ("vkCode", wintypes.DWORD),
+                ("scanCode", wintypes.DWORD),
+                ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ULONG_PTR),
+            ]
+
+        LRESULT = ctypes.c_ssize_t
+        HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+        user32.SetWindowsHookExW.restype = wintypes.HHOOK
+        user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallNextHookEx.restype = LRESULT
+        user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+        user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+
+        self._thread_id = int(kernel32.GetCurrentThreadId())
+        WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0100, 0x0101, 0x0104, 0x0105
+        VK_TAB, VK_ESCAPE, VK_SPACE, VK_F4 = 0x09, 0x1B, 0x20, 0x73
+        VK_LWIN, VK_RWIN, VK_APPS, VK_SNAPSHOT = 0x5B, 0x5C, 0x5D, 0x2C
+        VK_CONTROL, VK_MENU = 0x11, 0x12
+
+        def _cb(nCode: int, wParam: int, lParam: int) -> int:
+            if nCode >= 0 and self._active:
+                info = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                vk = int(info.vkCode)
+                scan = int(info.scanCode) & 0xFF
+                extended = bool(info.flags & 0x01)
+                alt_down = bool(info.flags & 0x20) or bool(user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+                ctrl_down = bool(user32.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+                win_down = bool(
+                    (user32.GetAsyncKeyState(VK_LWIN) & 0x8000)
+                    or (user32.GetAsyncKeyState(VK_RWIN) & 0x8000)
+                )
+
+                should_intercept = (
+                    vk in (VK_LWIN, VK_RWIN, VK_APPS, VK_SNAPSHOT)
+                    or (alt_down and vk in (VK_TAB, VK_ESCAPE, VK_SPACE, VK_F4))
+                    or (ctrl_down and vk == VK_ESCAPE)
+                    or win_down
+                )
+                if should_intercept:
+                    is_up = wParam in (WM_KEYUP, WM_SYSKEYUP)
+                    self._bridge.key_event.emit(
+                        {
+                            "event": "key_up" if is_up else "key_down",
+                            "vk": vk,
+                            "scan": scan,
+                            "extended": extended,
+                        }
+                    )
+                    return 1
+            return int(user32.CallNextHookEx(None, nCode, wParam, lParam))
+
+        self._proc = HOOKPROC(_cb)
+        hook = user32.SetWindowsHookExW(13, self._proc, None, 0)  # WH_KEYBOARD_LL
+        msg = wintypes.MSG()
+        try:
+            while self._active and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            if hook:
+                user32.UnhookWindowsHookEx(hook)
+            self._proc = None
 
 
 class RemoteScreenCanvas(QLabel):
@@ -628,11 +755,7 @@ class RemoteControlDialog(LiquidDialog):
         lock_btn.setIconSize(QSize(15, 15))
         lock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         lock_btn.clicked.connect(
-            lambda: asyncio.create_task(
-                self.server.lock_screen(
-                    self.client_id, self.server.config.lock_message or "срок бана: 1000 лет"
-                )
-            )
+            lambda: asyncio.create_task(self.server.lock_screen(self.client_id))
         )
 
         unlock_btn = QPushButton("Разблок")
@@ -750,7 +873,12 @@ class RemoteControlDialog(LiquidDialog):
         ):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
+        self._sys_key_hook = _TeacherSystemKeyHook(self._send_input)
         self._apply_stream_settings()
+
+    def _sync_system_key_hook(self) -> None:
+        want = self.isActiveWindow() and self.canvas.keyboard_active()
+        self._sys_key_hook.set_active(want)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if self.canvas.keyboard_active() and self.canvas.handle_key_press(event):
@@ -763,8 +891,9 @@ class RemoteControlDialog(LiquidDialog):
         super().keyReleaseEvent(event)
 
     def changeEvent(self, event) -> None:
-        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
-            if self.canvas.keyboard_active():
+        if event.type() == QEvent.Type.ActivationChange:
+            self._sync_system_key_hook()
+            if not self.isActiveWindow() and self.canvas.keyboard_active():
                 self.canvas.release_all_keys()
         super().changeEvent(event)
 
@@ -824,6 +953,8 @@ class RemoteControlDialog(LiquidDialog):
 
         self.canvas.set_monitor_index(mon_idx)
         self.canvas.set_fast_render(fast)
+        if self.canvas.keyboard_active():
+            self.canvas.setFocus()
         asyncio.create_task(
             self.server.set_screen_mode(
                 self.client_id,
@@ -863,6 +994,7 @@ class RemoteControlDialog(LiquidDialog):
             self.control_btn.setIcon(make_icon("remote", size=15))
         self.control_btn.style().unpolish(self.control_btn)
         self.control_btn.style().polish(self.control_btn)
+        self._sync_system_key_hook()
         self._update_footer_label(checked)
 
     def _toggle_takeover(self, checked: bool) -> None:
@@ -911,6 +1043,7 @@ class RemoteControlDialog(LiquidDialog):
             self.pointer_btn.setStyleSheet("")
             self.pointer_btn.setIcon(make_icon("cast", ptr_col, 15))
             self._send_input({"event": "pointer_hide"})
+        self._sync_system_key_hook()
         self._update_footer_label(self.control_btn.isChecked())
 
     def _toggle_draw(self, checked: bool) -> None:
@@ -986,6 +1119,7 @@ class RemoteControlDialog(LiquidDialog):
         self.canvas.update_frame(jpeg_bytes)
 
     def closeEvent(self, event) -> None:
+        self._sys_key_hook.set_active(False)
         self.canvas.release_all_keys()
         if self.takeover_btn.isChecked():
             self._send_input({"event": "input_block", "enabled": False})

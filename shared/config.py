@@ -60,7 +60,10 @@ class TeacherConfig:
     draw_color: str = "#FF2E93"
     draw_fade_seconds: float = 2.0
     draw_width: int = 5
+    lock_title: str = "ЗАБАНЕН"
     lock_message: str = "срок бана: 1000 лет"
+    lock_color: str = "#FF453A"
+    auto_check_updates: bool = True
     saved_commands: list[dict[str, str]] = field(
         default_factory=lambda: [
             {
