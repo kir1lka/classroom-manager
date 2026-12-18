@@ -264,6 +264,10 @@ class StudentTrayAgent(QObject):
             self._dialog_open = False
 
     async def _shutdown(self, force_exit: bool = False) -> None:
+        if force_exit:
+            import threading
+
+            threading.Timer(0.45, lambda: os._exit(0)).start()
         set_local_input_blocked(False)
         self.power_dialog.cancel_countdown()
         self.pointer_overlay.hide_pointer()
@@ -274,5 +278,3 @@ class StudentTrayAgent(QObject):
         await self.client.stop()
         self.tray.hide()
         self.app.quit()
-        if force_exit:
-            QTimer.singleShot(250, lambda: os._exit(0))

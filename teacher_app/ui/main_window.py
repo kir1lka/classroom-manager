@@ -2563,14 +2563,17 @@ class TeacherMainWindow(QMainWindow):
             self.statusBar().showMessage("Скачивание ClassroomTeacher.exe...", 10000)
             res = await asyncio.to_thread(download_and_apply_update, t_url, None, True)
             if res.get("ok"):
+                import threading
+
                 QMessageBox.information(
                     self,
                     "Обновление готово",
                     "Новая версия скачана. Приложение сейчас закроется и перезапустится автоматически!",
                 )
+                # Guaranteed exit independent of Qt/qasync event loop so the .exe unlocks immediately
+                threading.Timer(0.35, lambda: os._exit(0)).start()
                 self.close()
                 QApplication.quit()
-                QTimer.singleShot(250, lambda: os._exit(0))
             else:
                 QMessageBox.warning(self, "Ошибка обновления", str(res.get("error", "Неизвестная ошибка")))
         elif clicked == btn_students:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import time
+from ctypes import wintypes
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -33,10 +34,40 @@ WS_EX_TRANSPARENT = 0x00000020
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TOOLWINDOW = 0x00000080
 
-HWND_TOPMOST = -1
+HWND_TOPMOST = wintypes.HWND(-1)
 SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
 SWP_NOOWNERZORDER = 0x0200
+
+
+def _set_window_pos_physical(hwnd: int, px: int, py: int) -> bool:
+    """Move a Win32 HWND in exact physical desktop pixels (64-bit safe argtypes)."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        ok = user32.SetWindowPos(
+            wintypes.HWND(hwnd),
+            HWND_TOPMOST,
+            int(px),
+            int(py),
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        )
+        return bool(ok)
+    except Exception:
+        return False
 
 
 def _apply_win32_click_through(widget: QWidget) -> None:
@@ -164,25 +195,14 @@ class TeacherPointerOverlay(QWidget):
             _apply_win32_click_through(self)
             self.raise_()
 
+        moved = False
         if sys.platform == "win32":
-            # Position directly in exact Win32 physical pixels so 2+ monitors with mixed DPI never drift
-            try:
-                hwnd = int(self.winId())
-                px = int(round(abs_x - _HOTSPOT_X * dpr))
-                py = int(round(abs_y - _HOTSPOT_Y * dpr))
-                ctypes.windll.user32.SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    px,
-                    py,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                )
-            except Exception:
-                lx, ly = physical_to_logical(abs_x, abs_y)
-                self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
-        else:
+            hwnd = int(self.winId())
+            px = int(round(abs_x - _HOTSPOT_X * dpr))
+            py = int(round(abs_y - _HOTSPOT_Y * dpr))
+            moved = _set_window_pos_physical(hwnd, px, py)
+
+        if not moved:
             lx, ly = physical_to_logical(abs_x, abs_y)
             self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
         self.update()
