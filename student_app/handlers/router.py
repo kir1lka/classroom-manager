@@ -90,7 +90,8 @@ class CommandRouter:
                     url = info.assets.get("ClassroomStudent.exe", "")
                 res = await asyncio.to_thread(download_and_apply_update, url, None, True)
                 if res.get("ok") and self.on_self_update_exit:
-                    asyncio.get_running_loop().call_later(0.8, self.on_self_update_exit)
+                    # Wait 1.6s so CMD_RESPONSE flushes cleanly to Teacher before Student exits for update
+                    asyncio.get_running_loop().call_later(1.6, self.on_self_update_exit)
                 return {
                     "ok": bool(res.get("ok")),
                     "data": res,

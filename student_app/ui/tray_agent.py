@@ -198,14 +198,20 @@ class StudentTrayAgent(QObject):
             self.power_dialog.start_countdown(action, delay)
 
     def _on_show_message(self, title: str, text: str) -> None:
+        # Non-blocking show() so qasync asyncio loop (screen stream & remote control) NEVER freezes
         box = QMessageBox()
         box.setWindowTitle(title)
         box.setWindowIcon(make_app_icon("student"))
         box.setText(text)
         box.setIcon(QMessageBox.Icon.Information)
         box.setWindowFlags(box.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         apply_window_chrome(box)
-        box.exec()
+        self._msg_boxes = getattr(self, "_msg_boxes", [])
+        self._msg_boxes.append(box)
+        box.finished.connect(lambda _r, b=box: self._msg_boxes.remove(b) if b in self._msg_boxes else None)
+        box.show()
+        self._bring_dialog_to_front(box)
 
     @staticmethod
     def _bring_dialog_to_front(dlg) -> None:
@@ -224,14 +230,20 @@ class StudentTrayAgent(QObject):
                 self._bring_dialog_to_front(self._active_dialog)
             return
         self._dialog_open = True
-        try:
-            prompt = StudentPasswordPrompt(
-                self.config.admin_password_hash,
-                "Открыть настройки рабочего места",
-            )
-            self._active_dialog = prompt
-            QTimer.singleShot(50, lambda p=prompt: self._bring_dialog_to_front(p))
-            if prompt.exec() != StudentPasswordPrompt.DialogCode.Accepted:
+        # Non-blocking modal flow (show + finished signal) so asyncio screen streaming
+        # and remote mouse/keyboard input keep running at 60 FPS while Teacher configures Student!
+        prompt = StudentPasswordPrompt(
+            self.config.admin_password_hash,
+            "Открыть настройки рабочего места",
+        )
+        prompt.setModal(False)
+        self._active_dialog = prompt
+
+        def _on_prompt_done(result: int) -> None:
+            prompt.deleteLater()
+            if result != int(StudentPasswordPrompt.DialogCode.Accepted):
+                self._active_dialog = None
+                self._dialog_open = False
                 return
 
             status_str = (
@@ -244,28 +256,40 @@ class StudentTrayAgent(QObject):
                 first_run=False,
                 status_text=status_str,
             )
+            dlg.setModal(False)
             self._active_dialog = dlg
+
+            def _on_settings_done(res: int) -> None:
+                try:
+                    if res == int(StudentSettingsDialog.DialogCode.Accepted):
+                        if dlg.exit_requested:
+                            self._schedule(self._shutdown(force_exit=True))
+                            return
+                        if dlg.unlock_requested:
+                            self.router.screen_locked = False
+                            set_local_input_blocked(False)
+                            self.pointer_overlay.hide_pointer()
+                            self.draw_overlay.clear_all()
+                            self.lock_overlay.unlock()
+                            self.demo_overlay.stop_demo()
+                            return
+                        save_config(self.config_path, self.config)
+                        self.hotkey.register(self.config.hotkey or "Ctrl+Alt+Shift+M")
+                        self.lock_overlay.set_hotkey_hint(self.config.hotkey or "Ctrl+Alt+Shift+M")
+                        self.demo_overlay.set_hotkey_hint(self.config.hotkey or "Ctrl+Alt+Shift+M")
+                        self.client.trigger_reconnect()
+                finally:
+                    dlg.deleteLater()
+                    self._active_dialog = None
+                    self._dialog_open = False
+
+            dlg.finished.connect(_on_settings_done)
+            dlg.show()
             QTimer.singleShot(50, lambda d=dlg: self._bring_dialog_to_front(d))
-            if dlg.exec() == StudentSettingsDialog.DialogCode.Accepted:
-                if dlg.exit_requested:
-                    self._schedule(self._shutdown(force_exit=True))
-                    return
-                if dlg.unlock_requested:
-                    self.router.screen_locked = False
-                    set_local_input_blocked(False)
-                    self.pointer_overlay.hide_pointer()
-                    self.draw_overlay.clear_all()
-                    self.lock_overlay.unlock()
-                    self.demo_overlay.stop_demo()
-                    return
-                save_config(self.config_path, self.config)
-                self.hotkey.register(self.config.hotkey or "Ctrl+Alt+Shift+M")
-                self.lock_overlay.set_hotkey_hint(self.config.hotkey or "Ctrl+Alt+Shift+M")
-                self.demo_overlay.set_hotkey_hint(self.config.hotkey or "Ctrl+Alt+Shift+M")
-                self.client.trigger_reconnect()
-        finally:
-            self._active_dialog = None
-            self._dialog_open = False
+
+        prompt.finished.connect(_on_prompt_done)
+        prompt.show()
+        QTimer.singleShot(50, lambda p=prompt: self._bring_dialog_to_front(p))
 
     def _schedule(self, coro) -> None:
         loop = self._loop or asyncio.get_event_loop()
@@ -277,18 +301,25 @@ class StudentTrayAgent(QObject):
                 self._bring_dialog_to_front(self._active_dialog)
             return
         self._dialog_open = True
-        try:
-            prompt = StudentPasswordPrompt(
-                self.config.admin_password_hash,
-                "Остановить и закрыть агент ученика",
-            )
-            self._active_dialog = prompt
-            QTimer.singleShot(50, lambda p=prompt: self._bring_dialog_to_front(p))
-            if prompt.exec() == StudentPasswordPrompt.DialogCode.Accepted:
-                self._schedule(self._shutdown(force_exit=True))
-        finally:
-            self._active_dialog = None
-            self._dialog_open = False
+        prompt = StudentPasswordPrompt(
+            self.config.admin_password_hash,
+            "Остановить и закрыть агент ученика",
+        )
+        prompt.setModal(False)
+        self._active_dialog = prompt
+
+        def _on_exit_prompt_done(result: int) -> None:
+            try:
+                if result == int(StudentPasswordPrompt.DialogCode.Accepted):
+                    self._schedule(self._shutdown(force_exit=True))
+            finally:
+                prompt.deleteLater()
+                self._active_dialog = None
+                self._dialog_open = False
+
+        prompt.finished.connect(_on_exit_prompt_done)
+        prompt.show()
+        QTimer.singleShot(50, lambda p=prompt: self._bring_dialog_to_front(p))
 
     async def _shutdown(self, force_exit: bool = False) -> None:
         if force_exit:
