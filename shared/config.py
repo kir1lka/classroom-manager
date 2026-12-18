@@ -44,6 +44,8 @@ class TeacherConfig:
     grid_card_width: int = 326
     grid_custom_order: dict[str, list[str]] = field(default_factory=dict)
     known_students: dict[str, dict[str, str]] = field(default_factory=dict)
+    student_preferred_monitors: dict[str, int] = field(default_factory=dict)
+    power_countdown_seconds: int = 15
     thumb_fps: float = 1.0
     live_fps: float = 12.0
     thumb_width: int = 480

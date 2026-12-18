@@ -33,6 +33,11 @@ WS_EX_TRANSPARENT = 0x00000020
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TOOLWINDOW = 0x00000080
 
+HWND_TOPMOST = -1
+SWP_NOSIZE = 0x0001
+SWP_NOACTIVATE = 0x0010
+SWP_NOOWNERZORDER = 0x0200
+
 
 def _apply_win32_click_through(widget: QWidget) -> None:
     """Ensure the overlay never intercepts mouse clicks or steals focus on Windows."""
@@ -51,20 +56,46 @@ def _apply_win32_click_through(widget: QWidget) -> None:
         pass
 
 
-def physical_to_logical(abs_x: float, abs_y: float) -> tuple[int, int]:
-    """Convert Win32 physical screen pixels to Qt logical coordinates across multi-monitor DPI."""
+def _find_screen_for_physical_point(abs_x: float, abs_y: float):
+    """Find the QScreen containing Win32 physical pixel (abs_x, abs_y) across multi-monitor DPI."""
     screens = QGuiApplication.screens()
+    if not screens:
+        return None
+    # In Qt6 on Windows (Per-Monitor DPI v2), screen.geometry().topLeft() is in native desktop
+    # origin coordinates, while width()/height() are logical pixels scaled by devicePixelRatio().
     for scr in screens:
         dpr = float(scr.devicePixelRatio() or 1.0)
         geo = scr.geometry()
-        phys_left = geo.x() * dpr
-        phys_top = geo.y() * dpr
-        phys_w = geo.width() * dpr
-        phys_h = geo.height() * dpr
+        phys_left = float(geo.x())
+        phys_top = float(geo.y())
+        phys_w = float(geo.width()) * dpr
+        phys_h = float(geo.height()) * dpr
         if phys_left <= abs_x < phys_left + phys_w and phys_top <= abs_y < phys_top + phys_h:
-            lx = geo.x() + (abs_x - phys_left) / dpr
-            ly = geo.y() + (abs_y - phys_top) / dpr
-            return int(round(lx)), int(round(ly))
+            return scr
+    # Fallback: match by closest screen center in physical pixels
+    best_scr = screens[0]
+    best_dist = float("inf")
+    for scr in screens:
+        dpr = float(scr.devicePixelRatio() or 1.0)
+        geo = scr.geometry()
+        cx = float(geo.x()) + float(geo.width()) * dpr * 0.5
+        cy = float(geo.y()) + float(geo.height()) * dpr * 0.5
+        d = (abs_x - cx) ** 2 + (abs_y - cy) ** 2
+        if d < best_dist:
+            best_dist = d
+            best_scr = scr
+    return best_scr
+
+
+def physical_to_logical(abs_x: float, abs_y: float) -> tuple[int, int]:
+    """Convert Win32 physical screen pixels to Qt logical coordinates across multi-monitor DPI."""
+    scr = _find_screen_for_physical_point(abs_x, abs_y)
+    if scr is not None:
+        dpr = float(scr.devicePixelRatio() or 1.0)
+        geo = scr.geometry()
+        lx = geo.x() + (abs_x - float(geo.x())) / dpr
+        ly = geo.y() + (abs_y - float(geo.y())) / dpr
+        return int(round(lx)), int(round(ly))
 
     primary = QGuiApplication.primaryScreen()
     dpr = float(primary.devicePixelRatio() or 1.0) if primary is not None else 1.0
@@ -122,14 +153,38 @@ class TeacherPointerOverlay(QWidget):
         mon_left, mon_top, mon_w, mon_h = get_monitor_rect(int(monitor_index))
         abs_x = mon_left + cx * max(1, mon_w - 1)
         abs_y = mon_top + cy * max(1, mon_h - 1)
-        lx, ly = physical_to_logical(abs_x, abs_y)
+        scr = _find_screen_for_physical_point(abs_x, abs_y)
+        dpr = float(scr.devicePixelRatio() or 1.0) if scr is not None else 1.0
 
-        self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
         if not self._active or not self.isVisible():
+            lx, ly = physical_to_logical(abs_x, abs_y)
+            self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
             self._active = True
             self.show()
             _apply_win32_click_through(self)
             self.raise_()
+
+        if sys.platform == "win32":
+            # Position directly in exact Win32 physical pixels so 2+ monitors with mixed DPI never drift
+            try:
+                hwnd = int(self.winId())
+                px = int(round(abs_x - _HOTSPOT_X * dpr))
+                py = int(round(abs_y - _HOTSPOT_Y * dpr))
+                ctypes.windll.user32.SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    px,
+                    py,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                )
+            except Exception:
+                lx, ly = physical_to_logical(abs_x, abs_y)
+                self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
+        else:
+            lx, ly = physical_to_logical(abs_x, abs_y)
+            self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
         self.update()
 
     def trigger_click_ripple(

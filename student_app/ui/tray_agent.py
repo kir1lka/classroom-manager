@@ -14,12 +14,14 @@ from shared.config import StudentConfig, save_config
 from shared.version import APP_VERSION
 from student_app.handlers.remote_input import set_local_input_blocked
 from student_app.handlers.router import CommandRouter
+from student_app.handlers.system_ops import execute_power_action
 from student_app.network.client import StudentClient
 from student_app.ui.demo_overlay import DemoViewerOverlay
 from student_app.ui.dialogs import StudentPasswordPrompt, StudentSettingsDialog
 from student_app.ui.draw_overlay import StudentDrawOverlay
 from student_app.ui.hotkey import Win32GlobalHotkey
 from student_app.ui.lock_overlay import ScreenLockOverlay
+from student_app.ui.power_countdown import PowerCountdownDialog
 from student_app.ui.teacher_pointer import TeacherPointerOverlay
 from teacher_app.ui.theme import (
     apply_window_chrome,
@@ -40,6 +42,7 @@ class StudentSignals(QObject):
     draw_event = Signal(object)
     hotkey_triggered = Signal()
     self_update_exit = Signal()
+    power_countdown = Signal(str, int)
 
 
 class StudentTrayAgent(QObject):
@@ -70,17 +73,20 @@ class StudentTrayAgent(QObject):
         self.signals.draw_event.connect(self._on_draw_event)
         self.signals.hotkey_triggered.connect(self._open_protected_settings)
         self.signals.self_update_exit.connect(lambda: self._schedule(self._shutdown(force_exit=True)))
+        self.signals.power_countdown.connect(self._on_power_countdown)
 
         self.lock_overlay = ScreenLockOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
         self.demo_overlay = DemoViewerOverlay(config.hotkey or "Ctrl+Alt+Shift+M")
         self.pointer_overlay = TeacherPointerOverlay()
         self.draw_overlay = StudentDrawOverlay()
+        self.power_dialog = PowerCountdownDialog(on_execute=execute_power_action)
 
         self.router = CommandRouter(
             on_lock_screen=self.signals.lock_screen.emit,
             on_unlock_screen=self.signals.unlock_screen.emit,
             on_show_message=self.signals.show_message.emit,
             on_self_update_exit=self.signals.self_update_exit.emit,
+            on_power_countdown=self.signals.power_countdown.emit,
         )
         self.client = StudentClient(
             config=config,
@@ -181,6 +187,12 @@ class StudentTrayAgent(QObject):
         if isinstance(payload, dict):
             self.draw_overlay.handle_event(payload)
 
+    def _on_power_countdown(self, action: str, delay: int) -> None:
+        if action == "cancel" or delay <= 0:
+            self.power_dialog.cancel_countdown()
+        else:
+            self.power_dialog.start_countdown(action, delay)
+
     def _on_show_message(self, title: str, text: str) -> None:
         box = QMessageBox()
         box.setWindowTitle(title)
@@ -253,6 +265,7 @@ class StudentTrayAgent(QObject):
 
     async def _shutdown(self, force_exit: bool = False) -> None:
         set_local_input_blocked(False)
+        self.power_dialog.cancel_countdown()
         self.pointer_overlay.hide_pointer()
         self.draw_overlay.clear_all()
         self.lock_overlay.unlock()

@@ -265,6 +265,16 @@ class TeacherServer:
                 return
 
             client_id = str(auth_data.get("client_id") or uuid.uuid4())
+            raw_monitors = list(auth_data.get("monitors") or [])
+            saved_mon = self.config.student_preferred_monitors.get(client_id)
+            initial_mon = 1
+            if isinstance(saved_mon, int):
+                valid_indices = {int(m.get("index", 1)) for m in raw_monitors if isinstance(m, dict)}
+                if saved_mon == 0 and len(valid_indices) > 1:
+                    initial_mon = 0
+                elif saved_mon in valid_indices or (not valid_indices and saved_mon == 1):
+                    initial_mon = saved_mon
+
             session = StudentSession(
                 client_id=client_id,
                 hostname=str(auth_data.get("hostname") or peer_ip),
@@ -277,7 +287,8 @@ class TeacherServer:
                 writer=writer,
                 classroom_id=matched_room,
                 app_version=str(auth_data.get("app_version") or "").strip(),
-                monitors=list(auth_data.get("monitors") or []),
+                monitors=raw_monitors,
+                active_monitor=initial_mon,
             )
 
             # Replace any stale connection with the same client_id
@@ -530,9 +541,24 @@ class TeacherServer:
                 self.on_client_updated(self.clients[client_id])
         return res
 
-    async def power_action(self, client_id: str, action: str) -> dict[str, Any]:
-        logger.info("Audit: sending power action '%s' to %s", action, client_id)
-        return await self.send_command(client_id, "POWER_ACTION", {"action": action}, timeout=10.0)
+    async def power_action(
+        self,
+        client_id: str,
+        action: str,
+        delay: int | None = None,
+    ) -> dict[str, Any]:
+        eff_delay = (
+            int(delay)
+            if delay is not None
+            else (int(self.config.power_countdown_seconds) if action in ("shutdown", "reboot") else 0)
+        )
+        logger.info("Audit: sending power action '%s' (delay=%ds) to %s", action, eff_delay, client_id)
+        return await self.send_command(
+            client_id,
+            "POWER_ACTION",
+            {"action": action, "delay": eff_delay},
+            timeout=10.0,
+        )
 
     async def show_message(self, client_id: str, title: str, text: str) -> dict[str, Any]:
         return await self.send_command(

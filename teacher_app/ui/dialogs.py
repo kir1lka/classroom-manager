@@ -641,6 +641,22 @@ class TeacherSettingsDialog(LiquidDialog):
         self.lock_msg_edit = QLineEdit(config.lock_message or "срок бана: 1000 лет")
         self.lock_msg_edit.setPlaceholderText("Подпись (например: причина бана: помидор или Внимание на доску!)")
 
+        power_row = QHBoxLayout()
+        power_row.setSpacing(8)
+        self.power_delay_spin = QSpinBox()
+        self.power_delay_spin.setRange(0, 120)
+        self.power_delay_spin.setSingleStep(5)
+        self.power_delay_spin.setSpecialValueText("0 с (Сразу без окна)")
+        self.power_delay_spin.setSuffix(" с")
+        self.power_delay_spin.setValue(int(config.power_countdown_seconds))
+        self.power_delay_spin.setToolTip(
+            "Сколько секунд показывать ученику окно с таймером и выбором «Выключить сейчас» / «Не выключать»"
+        )
+        power_hint = QLabel("Окно обратного отсчёта у ученика перед выключением / перезагрузкой")
+        power_hint.setObjectName("MutedLabel")
+        power_row.addWidget(self.power_delay_spin)
+        power_row.addWidget(power_hint, stretch=1)
+
         self.auto_update_check = QCheckBox("Автоматически проверять обновления на GitHub при запуске")
         self.auto_update_check.setChecked(bool(config.auto_check_updates))
         self.auto_update_check.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -649,6 +665,7 @@ class TeacherSettingsDialog(LiquidDialog):
         custom_form.addRow("Рисование на ПК:", draw_row)
         custom_form.addRow("Заголовок бана:", ban_title_row)
         custom_form.addRow("Текст бана:", self.lock_msg_edit)
+        custom_form.addRow("Таймер питания:", power_row)
         custom_v.addLayout(custom_form)
         custom_v.addWidget(self.auto_update_check)
         layout.addWidget(custom_card)
@@ -806,6 +823,7 @@ class TeacherSettingsDialog(LiquidDialog):
         self.config.lock_title = self.lock_title_edit.text().strip() or "ЗАБАНЕН"
         self.config.lock_message = self.lock_msg_edit.text().strip() or "срок бана: 1000 лет"
         self.config.lock_color = self._lock_color
+        self.config.power_countdown_seconds = int(self.power_delay_spin.value())
         self.config.auto_check_updates = self.auto_update_check.isChecked()
         self.accept()
 

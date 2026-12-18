@@ -817,3 +817,9 @@ def test_updater_version_comparison_and_custom_ban_router() -> None:
     )
     assert res["ok"] is True
     assert received == [("Внимание на доску!", "СТОП", "#0A84FF")]
+
+    countdowns: list[tuple[str, int]] = []
+    router_p = CommandRouter(on_power_countdown=lambda a, d: countdowns.append((a, d)))
+    res_p = asyncio.run(router_p.dispatch("POWER_ACTION", {"action": "shutdown", "delay": 15}))
+    assert res_p["ok"] is True
+    assert countdowns == [("shutdown", 15)]

@@ -1748,6 +1748,9 @@ class TeacherMainWindow(QMainWindow):
 
     async def _cycle_monitor_async(self, client_id: str) -> None:
         nxt = await self.server.cycle_student_monitor(client_id)
+        if nxt is not None:
+            self.config.student_preferred_monitors[client_id] = int(nxt)
+            save_config(self.config_path, self.config)
         sess = self.server.clients.get(client_id)
         if sess is not None:
             self.statusBar().showMessage(f"{sess.label}: переключено на Экран {nxt}", 3000)
@@ -2644,22 +2647,50 @@ class TeacherMainWindow(QMainWindow):
             "cancel_shutdown": "отменить запланированное выключение",
         }
         target_id = explicit_id or self.selected_client_id
-        if not all_students and (not target_id or target_id not in self.server.clients):
-            return
-        who = "на ВСЕХ подключённых ПК" if all_students else f"на ПК {self.server.clients[target_id].label}"
+        if all_students:
+            active_targets = list(self._active_clients().keys())
+            if not active_targets:
+                self.statusBar().showMessage("В выбранном кабинете нет подключённых ПК", 3500)
+                return
+            if self._room_filter == "__ALL_ROOMS__":
+                who = f"во ВСЕХ кабинетах ({len(active_targets)} ПК)"
+            else:
+                who = f"в кабинете «{self._room_filter}» ({len(active_targets)} ПК)"
+        else:
+            if not target_id or target_id not in self.server.clients:
+                return
+            active_targets = [target_id]
+            who = f"на ПК {self.server.clients[target_id].label}"
+
+        delay = (
+            int(self.config.power_countdown_seconds)
+            if action in ("shutdown", "reboot")
+            else 0
+        )
+        delay_note = (
+            f"\n\nНа экранах учеников появится таймер на {delay} сек с выбором «Выключить сейчас» или «Не выключать»."
+            if delay > 0
+            else ""
+        )
         reply = QMessageBox.question(
             self,
             "Подтверждение команды питания",
-            f"Вы уверены, что хотите {labels.get(action, action)} {who}?",
+            f"Вы уверены, что хотите {labels.get(action, action)} {who}?{delay_note}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
 
         if all_students:
-            _spawn_task(self.server.broadcast_command("POWER_ACTION", {"action": action}))
+            _spawn_task(
+                self.server.broadcast_command(
+                    "POWER_ACTION",
+                    {"action": action, "delay": delay},
+                    client_ids=active_targets,
+                )
+            )
         elif target_id:
-            _spawn_task(self.server.power_action(target_id, action))
+            _spawn_task(self.server.power_action(target_id, action, delay=delay))
 
     def _execute_powershell(self) -> None:
         script = self.ps_input.toPlainText().strip()
@@ -2682,6 +2713,7 @@ class TeacherMainWindow(QMainWindow):
             results = await self.server.broadcast_command(
                 "POWERSHELL",
                 {"script": script, "timeout": 30.0},
+                client_ids=list(self._active_clients().keys()),
                 timeout=35.0,
             )
             if not results:

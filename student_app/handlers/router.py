@@ -26,11 +26,13 @@ class CommandRouter:
         on_unlock_screen: Callable[[], None] | None = None,
         on_show_message: Callable[[str, str], None] | None = None,
         on_self_update_exit: Callable[[], None] | None = None,
+        on_power_countdown: Callable[[str, int], None] | None = None,
     ) -> None:
         self.on_lock_screen = on_lock_screen
         self.on_unlock_screen = on_unlock_screen
         self.on_show_message = on_show_message
         self.on_self_update_exit = on_self_update_exit
+        self.on_power_countdown = on_power_countdown
         self.screen_locked = False
 
     async def dispatch(self, command: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -97,6 +99,15 @@ class CommandRouter:
 
             if cmd == "POWER_ACTION":
                 action = str(params.get("action", ""))
+                delay = int(params.get("delay", 0) or 0)
+                if action == "cancel_shutdown":
+                    if self.on_power_countdown:
+                        self.on_power_countdown("cancel", 0)
+                    res = execute_power_action(action)
+                    return {"ok": bool(res.get("ok")), "data": res, "error": "" if res.get("ok") else res.get("detail", "")}
+                if action in ("shutdown", "reboot") and delay > 0 and self.on_power_countdown:
+                    self.on_power_countdown(action, delay)
+                    return {"ok": True, "data": {"ok": True, "detail": f"Показан таймер ({delay} с) перед {action}"}}
                 res = execute_power_action(action)
                 return {"ok": bool(res.get("ok")), "data": res, "error": "" if res.get("ok") else res.get("detail", "")}
 
