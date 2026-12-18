@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import os
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -61,6 +63,7 @@ class StudentTrayAgent(QObject):
         self.config_path = config_path
         self._loop = loop
         self._dialog_open = False
+        self._active_dialog = None
 
         self.signals = StudentSignals()
         self.signals.state_changed.connect(self._on_state_changed)
@@ -101,24 +104,25 @@ class StudentTrayAgent(QObject):
         )
 
         # System Tray Icon (Liquid Glass status orb)
+        # Keep strong Python references to QMenu and QActions so PySide6 GC never drops signal slots
         self.tray = QSystemTrayIcon(make_status_icon("#FF9F0A"), self)
-        self.tray.setToolTip("Classroom Student — запуск...")
+        self.tray.setToolTip(f"Classroom Student v{APP_VERSION} — запуск...")
 
-        menu = QMenu()
-        self.status_action = QAction("Статус: запуск...", menu)
+        self.tray_menu = QMenu()
+        self.status_action = QAction(f"v{APP_VERSION} • Статус: запуск...", self.tray_menu)
         self.status_action.setEnabled(False)
-        menu.addAction(self.status_action)
-        menu.addSeparator()
+        self.tray_menu.addAction(self.status_action)
+        self.tray_menu.addSeparator()
 
-        settings_action = QAction(make_icon("settings"), "Настройки (по паролю)...", menu)
-        settings_action.triggered.connect(self._open_protected_settings)
-        menu.addAction(settings_action)
+        self.settings_action = QAction(make_icon("settings"), "Настройки (по паролю)...", self.tray_menu)
+        self.settings_action.triggered.connect(self._open_protected_settings)
+        self.tray_menu.addAction(self.settings_action)
 
-        exit_action = QAction(make_icon("power", "#FF453A"), "Выход (по паролю)...", menu)
-        exit_action.triggered.connect(self._request_protected_exit)
-        menu.addAction(exit_action)
+        self.exit_action = QAction(make_icon("power", "#FF453A"), "Выход (по паролю)...", self.tray_menu)
+        self.exit_action.triggered.connect(self._request_protected_exit)
+        self.tray_menu.addAction(self.exit_action)
 
-        self.tray.setContextMenu(menu)
+        self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
 
@@ -203,8 +207,21 @@ class StudentTrayAgent(QObject):
         apply_window_chrome(box)
         box.exec()
 
+    @staticmethod
+    def _bring_dialog_to_front(dlg) -> None:
+        try:
+            dlg.showNormal()
+            dlg.raise_()
+            dlg.activateWindow()
+            if sys.platform == "win32":
+                ctypes.windll.user32.SetForegroundWindow(int(dlg.winId()))
+        except Exception:
+            pass
+
     def _open_protected_settings(self) -> None:
         if self._dialog_open:
+            if self._active_dialog is not None:
+                self._bring_dialog_to_front(self._active_dialog)
             return
         self._dialog_open = True
         try:
@@ -212,6 +229,8 @@ class StudentTrayAgent(QObject):
                 self.config.admin_password_hash,
                 "Открыть настройки рабочего места",
             )
+            self._active_dialog = prompt
+            QTimer.singleShot(50, lambda p=prompt: self._bring_dialog_to_front(p))
             if prompt.exec() != StudentPasswordPrompt.DialogCode.Accepted:
                 return
 
@@ -225,9 +244,11 @@ class StudentTrayAgent(QObject):
                 first_run=False,
                 status_text=status_str,
             )
+            self._active_dialog = dlg
+            QTimer.singleShot(50, lambda d=dlg: self._bring_dialog_to_front(d))
             if dlg.exec() == StudentSettingsDialog.DialogCode.Accepted:
                 if dlg.exit_requested:
-                    self._schedule(self._shutdown())
+                    self._schedule(self._shutdown(force_exit=True))
                     return
                 if dlg.unlock_requested:
                     self.router.screen_locked = False
@@ -243,6 +264,7 @@ class StudentTrayAgent(QObject):
                 self.demo_overlay.set_hotkey_hint(self.config.hotkey or "Ctrl+Alt+Shift+M")
                 self.client.trigger_reconnect()
         finally:
+            self._active_dialog = None
             self._dialog_open = False
 
     def _schedule(self, coro) -> None:
@@ -251,6 +273,8 @@ class StudentTrayAgent(QObject):
 
     def _request_protected_exit(self) -> None:
         if self._dialog_open:
+            if self._active_dialog is not None:
+                self._bring_dialog_to_front(self._active_dialog)
             return
         self._dialog_open = True
         try:
@@ -258,9 +282,12 @@ class StudentTrayAgent(QObject):
                 self.config.admin_password_hash,
                 "Остановить и закрыть агент ученика",
             )
+            self._active_dialog = prompt
+            QTimer.singleShot(50, lambda p=prompt: self._bring_dialog_to_front(p))
             if prompt.exec() == StudentPasswordPrompt.DialogCode.Accepted:
-                self._schedule(self._shutdown())
+                self._schedule(self._shutdown(force_exit=True))
         finally:
+            self._active_dialog = None
             self._dialog_open = False
 
     async def _shutdown(self, force_exit: bool = False) -> None:

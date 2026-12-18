@@ -9,6 +9,7 @@ from ctypes import wintypes
 from typing import Callable
 
 from PySide6.QtCore import QAbstractNativeEventFilter
+from PySide6.QtWidgets import QWidget
 
 logger = logging.getLogger("classroom_manager.student.hotkey")
 
@@ -70,13 +71,24 @@ def parse_hotkey_string(hotkey_str: str) -> tuple[int, int] | None:
 
 
 class Win32GlobalHotkey(QAbstractNativeEventFilter):
-    """Registers a thread-level Win32 global hotkey and fires a callback when pressed."""
+    """Registers a Win32 global hotkey bound to a hidden native HWND so it works reliably from tray."""
 
     def __init__(self, hotkey_id: int, callback: Callable[[], None]) -> None:
         super().__init__()
         self._hotkey_id = hotkey_id
         self._callback = callback
         self._registered = False
+        self._hwnd: int = 0
+        self._sink_widget: QWidget | None = None
+
+    def _ensure_hwnd(self) -> int:
+        if sys.platform != "win32":
+            return 0
+        if self._sink_widget is None:
+            self._sink_widget = QWidget()
+            self._sink_widget.setWindowTitle("ClassroomHotkeySink")
+            self._hwnd = int(self._sink_widget.winId())
+        return self._hwnd
 
     def register(self, hotkey_str: str) -> bool:
         if sys.platform != "win32":
@@ -87,17 +99,29 @@ class Win32GlobalHotkey(QAbstractNativeEventFilter):
             logger.warning("Invalid hotkey format: %s", hotkey_str)
             return False
         mods, vk = parsed
-        ok = bool(ctypes.windll.user32.RegisterHotKey(None, self._hotkey_id, mods, vk))
+        hwnd = self._ensure_hwnd()
+        user32 = ctypes.windll.user32
+        user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+        user32.RegisterHotKey.restype = wintypes.BOOL
+        ok = bool(user32.RegisterHotKey(wintypes.HWND(hwnd), self._hotkey_id, mods, vk))
+        if not ok and hwnd:
+            # Fallback to thread-level registration if HWND-bound registration fails
+            self._hwnd = 0
+            ok = bool(user32.RegisterHotKey(None, self._hotkey_id, mods, vk))
         self._registered = ok
         if ok:
-            logger.info("Registered global hotkey: %s", hotkey_str)
+            logger.info("Registered global hotkey: %s (hwnd=%s)", hotkey_str, self._hwnd)
         else:
             logger.warning("Could not register global hotkey %s (already in use?)", hotkey_str)
         return ok
 
     def unregister(self) -> None:
         if sys.platform == "win32" and self._registered:
-            ctypes.windll.user32.UnregisterHotKey(None, self._hotkey_id)
+            user32 = ctypes.windll.user32
+            user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.UnregisterHotKey.restype = wintypes.BOOL
+            target = wintypes.HWND(self._hwnd) if self._hwnd else None
+            user32.UnregisterHotKey(target, self._hotkey_id)
             self._registered = False
 
     def nativeEventFilter(self, eventType, message):  # type: ignore[override]
