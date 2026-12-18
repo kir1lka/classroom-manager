@@ -87,6 +87,49 @@ def _apply_win32_click_through(widget: QWidget) -> None:
         pass
 
 
+def _match_qscreen_for_monitor(monitor_index: int, mon_left: int, mon_top: int, mon_w: int, mon_h: int):
+    """Find the exact QScreen corresponding to mss monitor_index and its physical Win32 rect."""
+    screens = QGuiApplication.screens()
+    if not screens:
+        return None
+    # 1. Exact origin + physical size match
+    for scr in screens:
+        dpr = float(scr.devicePixelRatio() or 1.0)
+        geo = scr.geometry()
+        pw = int(round(geo.width() * dpr))
+        ph = int(round(geo.height() * dpr))
+        if abs(geo.x() - mon_left) <= 2 and abs(geo.y() - mon_top) <= 2 and abs(pw - mon_w) <= 4 and abs(ph - mon_h) <= 4:
+            return scr
+    # 2. Match by origin only (covers unusual fractional scaling)
+    for scr in screens:
+        geo = scr.geometry()
+        if abs(geo.x() - mon_left) <= 2 and abs(geo.y() - mon_top) <= 2:
+            return scr
+    # 3. Direct 1-based index fallback (mss.monitors[1..N] matches display enumeration order)
+    if 1 <= monitor_index <= len(screens):
+        return screens[monitor_index - 1]
+    return screens[0]
+
+
+def norm_on_monitor_to_logical(nx: float, ny: float, monitor_index: int = 1) -> tuple[int, int]:
+    """Map normalized (0..1, 0..1) on monitor_index directly to Qt logical coordinates for QWidget.move()."""
+    cx = max(0.0, min(1.0, float(nx)))
+    cy = max(0.0, min(1.0, float(ny)))
+    mon_left, mon_top, mon_w, mon_h = get_monitor_rect(int(monitor_index))
+
+    if int(monitor_index) != 0:
+        scr = _match_qscreen_for_monitor(int(monitor_index), mon_left, mon_top, mon_w, mon_h)
+        if scr is not None:
+            geo = scr.geometry()
+            lx = geo.x() + cx * max(1, geo.width() - 1)
+            ly = geo.y() + cy * max(1, geo.height() - 1)
+            return int(round(lx)), int(round(ly))
+
+    abs_x = mon_left + cx * max(1, mon_w - 1)
+    abs_y = mon_top + cy * max(1, mon_h - 1)
+    return physical_to_logical(abs_x, abs_y)
+
+
 def _find_screen_for_physical_point(abs_x: float, abs_y: float):
     """Find the QScreen containing Win32 physical pixel (abs_x, abs_y) across multi-monitor DPI."""
     screens = QGuiApplication.screens()
@@ -179,32 +222,19 @@ class TeacherPointerOverlay(QWidget):
         label: str | None = None,
     ) -> None:
         self.set_appearance(color, label)
-        cx = max(0.0, min(1.0, float(nx)))
-        cy = max(0.0, min(1.0, float(ny)))
-        mon_left, mon_top, mon_w, mon_h = get_monitor_rect(int(monitor_index))
-        abs_x = mon_left + cx * max(1, mon_w - 1)
-        abs_y = mon_top + cy * max(1, mon_h - 1)
-        scr = _find_screen_for_physical_point(abs_x, abs_y)
-        dpr = float(scr.devicePixelRatio() or 1.0) if scr is not None else 1.0
+        lx, ly = norm_on_monitor_to_logical(nx, ny, int(monitor_index))
+        target_x = lx - _HOTSPOT_X
+        target_y = ly - _HOTSPOT_Y
 
+        # Always move via Qt's own move() so WA_TranslucentBackground / UpdateLayeredWindow
+        # stays 100% in sync and NEVER snaps the cursor back to its initial position.
+        self.move(target_x, target_y)
         if not self._active or not self.isVisible():
-            lx, ly = physical_to_logical(abs_x, abs_y)
-            self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
             self._active = True
             self.show()
             _apply_win32_click_through(self)
+            self.move(target_x, target_y)
             self.raise_()
-
-        moved = False
-        if sys.platform == "win32":
-            hwnd = int(self.winId())
-            px = int(round(abs_x - _HOTSPOT_X * dpr))
-            py = int(round(abs_y - _HOTSPOT_Y * dpr))
-            moved = _set_window_pos_physical(hwnd, px, py)
-
-        if not moved:
-            lx, ly = physical_to_logical(abs_x, abs_y)
-            self.move(lx - _HOTSPOT_X, ly - _HOTSPOT_Y)
         self.update()
 
     def trigger_click_ripple(

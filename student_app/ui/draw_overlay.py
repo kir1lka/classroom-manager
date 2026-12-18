@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from student_app.handlers.screen_capture import get_monitor_rect
-from student_app.ui.teacher_pointer import _apply_win32_click_through, physical_to_logical
+from student_app.ui.teacher_pointer import _apply_win32_click_through, norm_on_monitor_to_logical
 
 
 @dataclass
@@ -68,12 +68,7 @@ class StudentDrawOverlay(QWidget):
             self.setGeometry(united)
 
     def _map_norm_to_local(self, nx: float, ny: float, monitor_index: int) -> tuple[float, float]:
-        cx = max(0.0, min(1.0, float(nx)))
-        cy = max(0.0, min(1.0, float(ny)))
-        mon_left, mon_top, mon_w, mon_h = get_monitor_rect(int(monitor_index))
-        abs_x = mon_left + cx * max(1, mon_w - 1)
-        abs_y = mon_top + cy * max(1, mon_h - 1)
-        lx, ly = physical_to_logical(abs_x, abs_y)
+        lx, ly = norm_on_monitor_to_logical(nx, ny, int(monitor_index))
         return float(lx - self._desktop_rect.x()), float(ly - self._desktop_rect.y())
 
     def handle_event(self, payload: dict[str, Any]) -> None:
