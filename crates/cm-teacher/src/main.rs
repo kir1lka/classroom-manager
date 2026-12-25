@@ -20,6 +20,26 @@ use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
 #[cfg(windows)]
 use tao::platform::windows::WindowExtWindows;
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
+
+#[cfg(windows)]
+fn is_window_really_foreground(target_hwnd: isize) -> bool {
+    if target_hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        let fg = windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+        !fg.is_null()
+            && ((fg as isize) == target_hwnd
+                || windows_sys::Win32::UI::WindowsAndMessaging::IsChild(target_hwnd as _, fg) != 0)
+    }
+}
+
+#[cfg(not(windows))]
+fn is_window_really_foreground(_target_hwnd: isize) -> bool {
+    true
+}
 
 #[derive(Debug)]
 enum AppEvent {
@@ -147,8 +167,9 @@ fn main() {
     let url = format!("http://127.0.0.1:{bridge_port}/?token={session_token}");
     let dnd_tx = ui_tx.clone();
 
-    let _webview = WebViewBuilder::with_web_context(&mut web_ctx)
+    let mut wb = WebViewBuilder::with_web_context(&mut web_ctx)
         .with_url(&url)
+        .with_hotkeys_zoom(false)
         .with_drag_drop_handler(move |ev| {
             if let DragDropEvent::Drop { paths, .. } = ev {
                 let list: Vec<String> = paths
@@ -162,9 +183,12 @@ fn main() {
                 }
             }
             false
-        })
-        .build(&window)
-        .expect("Failed to build WebView2 UI");
+        });
+    #[cfg(windows)]
+    {
+        wb = wb.with_browser_accelerator_keys(false);
+    }
+    let _webview = wb.build(&window).expect("Failed to build WebView2 UI");
 
     let focus_tx = ui_tx.clone();
     let shutdown_srv = server.clone();
@@ -177,9 +201,15 @@ fn main() {
         match event {
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
                 if !focused {
-                    sys_hook.set_active(false, 0);
-                    *active_hook_cid.lock().unwrap() = String::new();
-                    let _ = focus_tx.send(json!({ "type": "window_focus", "focused": false }).to_string());
+                    // Clicking inside the WebView2 child HWND triggers parent Focused(false) on Windows.
+                    // Only deactivate system-key hook when foreground truly left our window!
+                    if !is_window_really_foreground(teacher_hwnd) {
+                        sys_hook.set_active(false, 0);
+                        *active_hook_cid.lock().unwrap() = String::new();
+                        let _ = focus_tx.send(json!({ "type": "window_focus", "focused": false }).to_string());
+                    }
+                } else {
+                    let _ = focus_tx.send(json!({ "type": "window_focus", "focused": true }).to_string());
                 }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {

@@ -34,7 +34,7 @@ mod imp {
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
         KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
         MOUSEINPUT, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
         MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
@@ -47,11 +47,6 @@ mod imp {
         MSG, MSLLHOOKSTRUCT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
         SM_YVIRTUALSCREEN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYUP, WM_QUIT, WM_SYSKEYUP,
     };
-
-    const VK_SHIFT: i32 = 0x10;
-    const VK_CONTROL: i32 = 0x11;
-    const VK_MENU: i32 = 0x12;
-    const VK_M: u32 = 0x4D;
 
     fn is_extended_vk(vk: u16) -> bool {
         matches!(
@@ -133,21 +128,12 @@ mod imp {
             if (info.flags & LLKHF_INJECTED) != 0 || info.dwExtraInfo == TEACHER_INPUT_MAGIC {
                 return CallNextHookEx(std::ptr::null_mut(), ncode, wparam, lparam);
             }
-            // Never trap key releases so modifiers never stick
+            // Never trap key releases so already-held student modifiers never stick
             if wparam as u32 == WM_KEYUP || wparam as u32 == WM_SYSKEYUP {
                 return CallNextHookEx(std::ptr::null_mut(), ncode, wparam, lparam);
             }
-            // Always pass emergency admin hotkey Ctrl+Alt+Shift+M
-            let vk = info.vkCode;
-            if vk == VK_CONTROL as u32 || vk == VK_MENU as u32 || vk == VK_SHIFT as u32 || vk == VK_M {
-                let ctrl = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
-                let alt = (GetAsyncKeyState(VK_MENU) as u16 & 0x8000) != 0;
-                let shift = (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
-                if vk != VK_M || (ctrl && alt && shift) {
-                    return CallNextHookEx(std::ptr::null_mut(), ncode, wparam, lparam);
-                }
-            }
-            return 1; // Block Win, Alt+Tab, Alt+F4, Ctrl+Esc, and regular typing
+            // Block ALL physical student keyboard input while teacher has takeover control
+            return 1;
         }
         CallNextHookEx(std::ptr::null_mut(), ncode, wparam, lparam)
     }
@@ -432,7 +418,7 @@ mod imp {
                     },
                 }]);
             }
-            "key_text" => {
+            "key_text" | "text" => {
                 let text = payload.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let mut events = Vec::new();
                 for unit in text.encode_utf16() {

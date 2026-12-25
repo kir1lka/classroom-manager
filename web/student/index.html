@@ -165,7 +165,7 @@
         <div class="stu-logo" style="color:var(--accent-bright);">${CMUI.icon("shield", 22)}</div>
         <div>
           <div class="stu-title">${CMUI.escapeHtml(init.title || "Требуется пароль")}</div>
-          <div class="stu-sub">Classroom Student v${CMUI.escapeHtml(init.version || "4.0.1")}, защита администратора</div>
+          <div class="stu-sub">Classroom Student v${CMUI.escapeHtml(init.version || "4.0.2")}, защита администратора</div>
         </div>
       </div>
       <div class="glass-inset stu-card">
@@ -218,7 +218,7 @@
         <div class="stu-logo" style="color:var(--accent-bright);">${CMUI.icon("monitor", 22)}</div>
         <div style="flex:1;min-width:0;">
           <div class="stu-title">${firstRun ? "Первичная настройка агента" : "Настройки рабочего места"}</div>
-          <div class="stu-sub">Classroom Student v${CMUI.escapeHtml(init.version || "4.0.1")}: ${CMUI.escapeHtml(init.status || "Готов")}</div>
+          <div class="stu-sub">Classroom Student v${CMUI.escapeHtml(init.version || "4.0.2")}: ${CMUI.escapeHtml(init.status || "Готов")}</div>
         </div>
         ${!firstRun ? `<span class="badge ${String(init.status || "").includes("CONNECTED") ? "badge-online" : "badge-accent"}">${CMUI.escapeHtml(String(init.status || "").includes("CONNECTED") ? "ONLINE" : "ПОИСК")}</span>` : ""}
       </div>

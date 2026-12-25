@@ -1219,7 +1219,8 @@ impl TeacherServer {
                 let interval = Duration::from_secs_f64((1.0 / eff_fps).max(0.005));
                 while cap_srv_running.load(Ordering::SeqCst) && cap_alive.load(Ordering::Relaxed) {
                     let t0 = Instant::now();
-                    let (_ow, _oh, jpeg) = capture_screen_jpeg(eff_w, eff_q, eff_mon, false);
+                    let (_ow, _oh, jpeg) =
+                        capture_screen_jpeg(eff_w, eff_q, eff_mon, eff_fps >= 25.0);
                     seq = seq.wrapping_add(1);
                     let _ = frame_tx.send(Some((seq, Arc::new(jpeg))));
                     while cap_srv_running.load(Ordering::SeqCst)
@@ -1280,11 +1281,13 @@ impl TeacherServer {
                     let j = arc_jpg.clone();
                     tokio::spawn(async move {
                         let _fg = SendFlagGuard(s.clone());
-                        let _ = tokio::time::timeout(Duration::from_millis(400), async {
-                            let mut w = s.writer.lock().await;
+                        // Timeout ONLY acquiring the writer lock, NEVER mid-frame send_raw
+                        // (cancelling a partial TLS write corrupts the stream and drops the student!).
+                        if let Ok(mut w) =
+                            tokio::time::timeout(Duration::from_millis(120), s.writer.lock()).await
+                        {
                             let _ = send_raw(&mut *w, MessageType::DemoFrame, &j).await;
-                        })
-                        .await;
+                        }
                     });
                 }
             }

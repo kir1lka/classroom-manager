@@ -385,6 +385,25 @@ fn bgrx_to_rgb_into(
         return;
     }
 
+    // Fast exact 3:1 downscale (e.g. 3840x2160 -> 1280x720) with 2x2 center tap averaging
+    if src_w == dst_w * 3 && src_h == dst_h * 3 {
+        let row_stride = src_w * 4;
+        for dy in 0..dst_h {
+            let r0 = &src[(dy * 3) * row_stride..(dy * 3 + 1) * row_stride];
+            let r1 = &src[(dy * 3 + 2) * row_stride..(dy * 3 + 3) * row_stride];
+            let out_row = &mut dst[dy * dst_w * 3..(dy + 1) * dst_w * 3];
+            for dx in 0..dst_w {
+                let s0 = dx * 12;
+                let s1 = s0 + 8;
+                let di = dx * 3;
+                out_row[di] = ((r0[s0 + 2] as u16 + r0[s1 + 2] as u16 + r1[s0 + 2] as u16 + r1[s1 + 2] as u16 + 2) >> 2) as u8;
+                out_row[di + 1] = ((r0[s0 + 1] as u16 + r0[s1 + 1] as u16 + r1[s0 + 1] as u16 + r1[s1 + 1] as u16 + 2) >> 2) as u8;
+                out_row[di + 2] = ((r0[s0] as u16 + r0[s1] as u16 + r1[s0] as u16 + r1[s1] as u16 + 2) >> 2) as u8;
+            }
+        }
+        return;
+    }
+
     // Precompute horizontal fixed-point LUT (0..=256)
     let x_scale = (src_w.saturating_sub(1) as f32) / (dst_w.saturating_sub(1).max(1) as f32);
     let y_scale = (src_h.saturating_sub(1) as f32) / (dst_h.saturating_sub(1).max(1) as f32);
@@ -491,7 +510,7 @@ pub fn capture_screen_jpeg(
     target_width: u32,
     quality: u8,
     monitor_index: i32,
-    _fast_mode: bool,
+    fast_mode: bool,
 ) -> (u16, u16, Vec<u8>) {
     let (left, top, orig_w, orig_h) = get_monitor_rect(monitor_index);
     let q = quality.clamp(35, 96);
@@ -517,12 +536,12 @@ pub fn capture_screen_jpeg(
                 let mut out = jpg_cell.borrow_mut();
                 out.clear();
                 let mut encoder = Encoder::new(&mut *out, q);
-                let factor = if q >= 85 {
-                    SamplingFactor::R_4_4_4
-                } else if q >= 76 {
+                let factor = if fast_mode || q < 88 {
+                    SamplingFactor::R_4_2_0
+                } else if q < 92 {
                     SamplingFactor::R_4_2_2
                 } else {
-                    SamplingFactor::R_4_2_0
+                    SamplingFactor::R_4_4_4
                 };
                 encoder.set_sampling_factor(factor);
                 if encoder

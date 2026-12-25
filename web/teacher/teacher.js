@@ -1,4 +1,4 @@
-/* Classroom Manager v4.0.1 — Teacher Liquid Glass SPA
+/* Classroom Manager v4.0.2 — Teacher Liquid Glass SPA
  * Zero external CDNs, binary WebSocket 60 FPS, FLIP choreography, Saved Commands Studio,
  * Collapsible/Resizable Sidebar, custom glass selects, blur scroll masks, clean Russian copy.
  */
@@ -89,7 +89,7 @@
   const SESSION_TOKEN = params.get("token") || window.__CM_TOKEN__ || "";
 
   const state = {
-    version: "4.0.1",
+    version: "4.0.2",
     config: null,
     localIps: [],
     certFp: "",
@@ -186,17 +186,33 @@
 
   function updateCollapseIcon() {
     const btn = $("btn-sidebar-collapse");
-    if (!btn) return;
-    btn.innerHTML = U.icon(state.sidebarCollapsed ? "chevronRight" : "chevronLeft", 15);
-    btn.title = state.sidebarCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
+    if (btn) {
+      btn.innerHTML = U.icon("panelLeft", 15);
+      btn.title = "Свернуть боковую панель";
+    }
+    const edge = $("btn-sidebar-edge-toggle");
+    if (edge) {
+      edge.innerHTML = U.icon(state.sidebarCollapsed ? "chevronRight" : "chevronLeft", 13);
+      edge.title = state.sidebarCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
+    }
+    const orb = $("brand-orb-btn");
+    if (orb) {
+      orb.title = state.sidebarCollapsed ? "Нажмите, чтобы развернуть панель" : "Classroom Manager";
+    }
+  }
+
+  function closeRoomsFlyout() {
+    const existing = $("rooms-flyout");
+    if (existing) existing.remove();
   }
 
   function applySidebarState(width, collapsed, persist = false) {
+    closeRoomsFlyout();
     state.sidebarWidth = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(Number(width) || SIDEBAR_DEFAULT)));
     state.sidebarCollapsed = !!collapsed;
     const shell = $("app-shell");
     shell.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
-    shell.style.setProperty("--sidebar-w", state.sidebarCollapsed ? "68px" : `${state.sidebarWidth}px`);
+    shell.style.setProperty("--sidebar-w", state.sidebarCollapsed ? "72px" : `${state.sidebarWidth}px`);
     updateCollapseIcon();
     renderRooms();
     if (persist && state.config) {
@@ -218,7 +234,7 @@
       e.preventDefault();
       dragging = true;
       startX = e.clientX;
-      startW = state.sidebarCollapsed ? 68 : state.sidebarWidth;
+      startW = state.sidebarCollapsed ? 72 : state.sidebarWidth;
       shell.classList.add("resizing");
       resizer.setPointerCapture(e.pointerId);
     });
@@ -229,7 +245,7 @@
         if (!state.sidebarCollapsed) {
           state.sidebarCollapsed = true;
           shell.classList.add("sidebar-collapsed");
-          shell.style.setProperty("--sidebar-w", "68px");
+          shell.style.setProperty("--sidebar-w", "72px");
           updateCollapseIcon();
           renderRooms();
         }
@@ -439,8 +455,12 @@
       renderMcpLog();
     } else if (ev.type === "files_dropped") {
       if (Array.isArray(ev.paths) && ev.paths.length) handleNativeDroppedFiles(ev.paths);
-    } else if (ev.type === "window_focus" && !ev.focused) {
-      safeReleaseHudControls(false);
+    } else if (ev.type === "window_focus") {
+      if (!ev.focused) {
+        pauseHudKeysOnBlur();
+      } else {
+        resumeHudKeysOnFocus();
+      }
     }
   }
 
@@ -468,10 +488,11 @@
         }
         if (state.hud.open && state.hud.cid === cid) {
           const hv = $("hud-video");
-          if (hv.width !== bmp.width || hv.height !== bmp.height) {
+          const sizeChanged = hv.width !== bmp.width || hv.height !== bmp.height;
+          if (sizeChanged) {
             hv.width = bmp.width; hv.height = bmp.height;
-            syncHudOverlaySize();
           }
+          fitHudCanvas();
           const hctx = hv.getContext("2d");
           hctx.imageSmoothingEnabled = true;
           hctx.imageSmoothingQuality = "high";
@@ -531,7 +552,7 @@
 
     try {
       const data = await rpc("get_bootstrap");
-      state.version = data.version || "4.0.1";
+      state.version = data.version || "4.0.2";
       state.config = data.config_public || {};
       state.localIps = data.local_ips || [];
       state.certFp = data.cert_fingerprint || "";
@@ -663,25 +684,22 @@
 
   function shortRoomCode(label) {
     const clean = String(label || "").trim();
-    if (clean.length <= 3) return clean.toUpperCase();
+    if (clean.length <= 4) return clean.toUpperCase();
     return clean.slice(0, 3).toUpperCase();
   }
 
-  function renderRooms() {
-    const wrap = $("room-pills");
-    if (!wrap) return;
+  function buildRoomPillsHtml() {
     const rooms = roomList();
     const allStudents = Array.from(state.students.values());
     const allOnline = allStudents.filter((s) => s.online).length;
 
     const pillHtml = (id, label, online, total, active, canDel) => {
-      const shown = state.sidebarCollapsed ? (id === "__ALL_ROOMS__" ? "Все" : shortRoomCode(label)) : label;
       const tip = `${label} (${online} онлайн из ${total})`;
       return `
         <div class="room-pill${active ? " active" : ""}${canDel ? " has-del" : ""}" data-room="${U.escapeHtml(id)}" role="button" tabindex="0" title="${U.escapeHtml(tip)}">
-          <span class="room-pill-name">${U.escapeHtml(shown)}</span>
+          <span class="room-pill-name">${U.escapeHtml(label)}</span>
           <span class="room-pill-count">${online}/${total}</span>
-          ${canDel ? `<span class="room-del" data-del-room="${U.escapeHtml(id)}" title="Удалить кабинет">${U.icon("x", 12)}</span>` : ""}
+          ${canDel ? `<span class="room-del" data-del-room="${U.escapeHtml(id)}" title="Удалить кабинет">${U.icon("x", 13)}</span>` : ""}
         </div>
       `;
     };
@@ -696,14 +714,22 @@
       const isAct = state.activeRoomFilter.toLowerCase() === r.id.toLowerCase();
       html += pillHtml(r.id, r.name || r.id, on, rs.length, isAct, rooms.length > 1);
     }
-    wrap.innerHTML = html;
+    return html;
+  }
 
-    qsa(".room-pill", wrap).forEach((el) => {
+  function bindRoomPillClicks(container, closeFlyoutAfter = false) {
+    qsa(".room-pill", container).forEach((el) => {
       el.addEventListener("click", (e) => {
         const delBtn = e.target.closest("[data-del-room]");
-        if (delBtn) { e.stopPropagation(); onDeleteRoom(delBtn.dataset.delRoom); return; }
+        if (delBtn) {
+          e.stopPropagation();
+          if (closeFlyoutAfter) closeRoomsFlyout();
+          onDeleteRoom(delBtn.dataset.delRoom);
+          return;
+        }
         const rid = el.dataset.room;
         state.activeRoomFilter = rid;
+        if (closeFlyoutAfter) closeRoomsFlyout();
         if (rid !== "__ALL_ROOMS__") {
           rpc("switch_room", { classroom_id: rid }).then((res) => {
             if (res.config_public) state.config = res.config_public;
@@ -713,7 +739,55 @@
           renderAll();
         }
       });
+      el.addEventListener("contextmenu", (e) => {
+        const rid = el.dataset.room;
+        if (rid === "__ALL_ROOMS__" || roomList().length <= 1) return;
+        e.preventDefault();
+        showCtxMenu(e.clientX, e.clientY, [
+          { label: "Удалить кабинет", icon: "trash", danger: true, onClick: () => onDeleteRoom(rid) },
+        ]);
+      });
     });
+  }
+
+  function toggleRoomsFlyout(anchorEl) {
+    const existing = $("rooms-flyout");
+    if (existing) { existing.remove(); return; }
+    const rect = anchorEl.getBoundingClientRect();
+    const pop = document.createElement("div");
+    pop.id = "rooms-flyout";
+    pop.className = "rooms-flyout";
+    pop.style.left = `${Math.round(rect.right + 14)}px`;
+    pop.style.top = `${Math.max(14, Math.round(rect.top - 8))}px`;
+    pop.innerHTML = `
+      <div class="block-head">
+        <span class="section-label">Кабинеты</span>
+        <button id="flyout-add-room" class="mini-icon-btn" type="button" title="Добавить кабинет">${U.icon("plus", 14)}</button>
+      </div>
+      <div class="room-pills">${buildRoomPillsHtml()}</div>
+    `;
+    document.body.appendChild(pop);
+    bindRoomPillClicks(pop, true);
+    const addBtn = qs("#flyout-add-room", pop);
+    if (addBtn) addBtn.onclick = () => { closeRoomsFlyout(); openAddRoomModal(); };
+  }
+
+  function renderRooms() {
+    const wrap = $("room-pills");
+    if (wrap) {
+      wrap.innerHTML = buildRoomPillsHtml();
+      bindRoomPillClicks(wrap, false);
+    }
+
+    // Update collapsed rail room switcher tile
+    const codeEl = $("sb-rooms-code");
+    const tileBtn = $("btn-rooms-flyout");
+    if (codeEl && tileBtn) {
+      const isAll = state.activeRoomFilter === "__ALL_ROOMS__";
+      const curName = isAll ? "Все" : (activeRoomObj().name || activeRoomObj().id || "Все");
+      codeEl.textContent = isAll ? "Все" : shortRoomCode(curName);
+      tileBtn.title = isAll ? "Кабинет: Все кабинеты (нажмите для выбора)" : `Кабинет: ${curName} (нажмите для выбора)`;
+    }
 
     const badge = $("room-heading-badge");
     if (state.activeRoomFilter === "__ALL_ROOMS__") {
@@ -1684,7 +1758,8 @@
     pushHudScreenControl();
     startHudOverlayLoop();
     if (PREVIEW_SCENE) paintPreviewHudFrame();
-    setTimeout(() => $("hud-video").focus(), 60);
+    requestAnimationFrame(() => fitHudCanvas());
+    setTimeout(() => { fitHudCanvas(); $("hud-video").focus(); }, 60);
   }
 
   function closeRemoteHud() {
@@ -1696,6 +1771,24 @@
     if (state.hud.rafId) { cancelAnimationFrame(state.hud.rafId); state.hud.rafId = 0; }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     $("remote-hud").classList.add("hidden");
+  }
+
+  // Pause ONLY keyboard/syskey forwarding when Teacher window loses OS focus
+  // (keeps takeover mouse/keyboard lock intact until Teacher switches mode or closes HUD).
+  function pauseHudKeysOnBlur() {
+    if (!state.hud.open) return;
+    const cid = state.hud.cid;
+    wsSend({ type: "sys_key_hook", enabled: false, client_id: cid || "" });
+    if (cid) {
+      wsSend({ type: "remote_input", client_id: cid, payload: { event: "release_keys" } });
+    }
+  }
+
+  function resumeHudKeysOnFocus() {
+    if (!state.hud.open || !state.hud.cid) return;
+    if (state.hud.sysKey && (state.hud.mode === "takeover" || state.hud.mode === "pointer")) {
+      wsSend({ type: "sys_key_hook", enabled: true, client_id: state.hud.cid });
+    }
   }
 
   function safeReleaseHudControls(hidePointer) {
@@ -1729,10 +1822,9 @@
   function updateHudModeButtons() {
     qsa("[data-hud-mode]").forEach((b) => b.classList.toggle("active", b.dataset.hudMode === state.hud.mode));
     const hints = {
-      view: "Режим наблюдения. Выберите «Управление», «Взять на себя» или «Показать на ПК».",
-      control: "Управление активно: мышь и клавиатура передаются ученику.",
-      takeover: "Взято на себя: физическая мышь и клавиатура ученика заблокированы.",
-      pointer: "Показать на ПК: курсор преподавателя виден ученику, клики и ввод работают.",
+      view: "Режим наблюдения. Выберите «Взять на себя» или «Показать на ПК».",
+      takeover: "Взять на себя: физическая мышь и клавиатура ученика заблокированы, горячие клавиши активны.",
+      pointer: "Показать на ПК: два независимых курсора — курсор ученика свободен, клики и горячие клавиши работают.",
     };
     $("hud-hint").textContent = state.hud.drawOn
       ? "Рисование активно: проведите по экрану, линия плавно исчезнет с конца."
@@ -1743,11 +1835,23 @@
   function setHudMode(newMode) {
     const cid = state.hud.cid;
     if (!cid) return;
-    state.hud.mode = newMode;
+    const mode = (newMode === "takeover" || newMode === "pointer") ? newMode : "view";
+    state.hud.mode = mode;
     wsSend({ type: "remote_input", client_id: cid, payload: { event: "release_keys" } });
-    wsSend({ type: "remote_input", client_id: cid, payload: { event: "input_block", enabled: newMode === "takeover" } });
-    if (newMode !== "pointer") wsSend({ type: "remote_input", client_id: cid, payload: { event: "pointer_hide" } });
+    wsSend({ type: "remote_input", client_id: cid, payload: { event: "input_block", enabled: mode === "takeover" } });
+    if (mode !== "pointer") {
+      wsSend({ type: "remote_input", client_id: cid, payload: { event: "pointer_hide" } });
+    }
+    // Automatically enable OS hotkey forwarding (Win, Alt+Tab, Alt+F4, Ctrl+Esc) in active control modes
+    const wantSysKeys = mode === "takeover" || mode === "pointer";
+    state.hud.sysKey = wantSysKeys;
+    $("hud-syskey-btn").classList.toggle("btn-warning", wantSysKeys);
+    wsSend({ type: "sys_key_hook", enabled: wantSysKeys, client_id: cid });
+
     updateHudModeButtons();
+    if (document.activeElement && document.activeElement !== $("hud-video")) {
+      document.activeElement.blur();
+    }
     $("hud-video").focus();
   }
 
@@ -1761,7 +1865,7 @@
       width: state.hud.width,
       quality: state.hud.quality,
       monitor: Number($("hud-monitor").value) || 1,
-      fast: false,
+      fast: state.hud.fps >= 25,
     });
   }
 
@@ -1771,16 +1875,35 @@
     return { x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) };
   }
 
-  function syncHudOverlaySize() {
+  function fitHudCanvas() {
+    const stage = qs(".hud-stage");
     const v = $("hud-video");
     const o = $("hud-overlay");
-    const r = v.getBoundingClientRect();
-    o.style.width = `${r.width}px`;
-    o.style.height = `${r.height}px`;
-    o.width = Math.max(1, Math.round(r.width));
-    o.height = Math.max(1, Math.round(r.height));
+    if (!stage || !v || !o) return;
+    const sw = stage.clientWidth;
+    const sh = stage.clientHeight;
+    const vw = v.width || 1920;
+    const vh = v.height || 1080;
+    if (sw <= 0 || sh <= 0 || vw <= 0 || vh <= 0) return;
+    // Scale proportionally to fill the entire HUD stage cleanly (including upscaling 720p/900p/1080p)
+    const scale = Math.min(sw / vw, sh / vh);
+    const dw = Math.max(1, Math.round(vw * scale));
+    const dh = Math.max(1, Math.round(vh * scale));
+    if (v.style.width !== `${dw}px`) v.style.width = `${dw}px`;
+    if (v.style.height !== `${dh}px`) v.style.height = `${dh}px`;
+    if (o.style.width !== `${dw}px`) o.style.width = `${dw}px`;
+    if (o.style.height !== `${dh}px`) o.style.height = `${dh}px`;
+    if (o.width !== dw || o.height !== dh) {
+      o.width = dw;
+      o.height = dh;
+    }
   }
-  window.addEventListener("resize", () => { if (state.hud.open) syncHudOverlaySize(); });
+  function syncHudOverlaySize() { fitHudCanvas(); }
+  window.addEventListener("resize", () => { if (state.hud.open) fitHudCanvas(); });
+  if (typeof ResizeObserver === "function") {
+    const hudStageEl = qs(".hud-stage");
+    if (hudStageEl) new ResizeObserver(() => { if (state.hud.open) fitHudCanvas(); }).observe(hudStageEl);
+  }
 
   function renderDrawSwatches() {
     $("draw-swatches").innerHTML = SWATCHES.map((c) => `<button type="button" class="swatch${c === "#FF2E93" ? " active" : ""}" style="background:${c}" data-draw-sw="${c}"></button>`).join("");
@@ -1950,6 +2073,11 @@
         if (nowMs - state.hud.lastPointerSend > 14) {
           state.hud.lastPointerSend = nowMs;
           wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "pointer_move", x: pt.x, y: pt.y, color: (state.config && state.config.pointer_color) || "#FF2E93", label: (state.config && state.config.pointer_label) || "Препод", monitor: state.hud.monitor } });
+          // Keep student's physical Windows cursor completely independent when hovering;
+          // only drag when teacher is actively holding a mouse button.
+          if (e.buttons !== 0) {
+            wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "mouse_move", x: pt.x, y: pt.y, monitor: state.hud.monitor } });
+          }
         }
       } else if (nowMs - state.hud.lastMoveSend > 12) {
         state.hud.lastMoveSend = nowMs;
@@ -1972,7 +2100,14 @@
     hv.addEventListener("wheel", (e) => {
       if (state.hud.mode === "view" || !state.hud.cid) return;
       e.preventDefault();
-      wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "mouse_wheel", delta: e.deltaY < 0 ? 120 : -120 } });
+      const pt = hudNormalizedCoords(e);
+      const payload = { event: "mouse_wheel", delta: e.deltaY < 0 ? 120 : -120, monitor: state.hud.monitor };
+      if (state.hud.mode === "pointer" && pt) {
+        payload.x = pt.x;
+        payload.y = pt.y;
+        payload.restore_cursor = true;
+      }
+      wsSend({ type: "remote_input", client_id: state.hud.cid, payload });
     }, { passive: false });
 
     window.addEventListener("keydown", (e) => {
@@ -1980,22 +2115,32 @@
       if (e.key === "Escape" && state.hud.mode === "view") { closeRemoteHud(); return; }
       if (e.key === "F11") { e.preventDefault(); $("hud-fs-btn").click(); return; }
       if (state.hud.mode === "view") return;
-      if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
       e.preventDefault();
+      e.stopPropagation();
+      // Cyrillic / non-ASCII typing without Ctrl/Alt/Meta -> inject Unicode via key_text
       if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1 && e.key.charCodeAt(0) > 127) {
-        wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "text", text: e.key } });
+        wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "key_text", text: e.key } });
         return;
       }
+      // Physical key code (works identically for Ctrl+C/V/Z/A/S, Alt+..., Shift+..., F1..F12 regardless of RU/EN layout!)
       const mapped = CODE_TO_WIN32[e.code];
       if (mapped) wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "key_down", vk: mapped[0], scan: mapped[1], extended: mapped[2] } });
-    });
+    }, true);
     window.addEventListener("keyup", (e) => {
       if (!state.hud.open || !state.hud.cid || state.hud.mode === "view") return;
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
       const mapped = CODE_TO_WIN32[e.code];
       if (mapped) wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "key_up", vk: mapped[0], scan: mapped[1], extended: mapped[2] } });
+    }, true);
+    window.addEventListener("blur", () => { pauseHudKeysOnBlur(); });
+    window.addEventListener("focus", () => { resumeHudKeysOnFocus(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pauseHudKeysOnBlur();
+      else resumeHudKeysOnFocus();
     });
-    window.addEventListener("blur", () => { if (state.hud.open) safeReleaseHudControls(false); });
-    document.addEventListener("visibilitychange", () => { if (document.hidden && state.hud.open) safeReleaseHudControls(false); });
   }
 
   // ================= POWERSHELL STUDIO & SAVED COMMANDS =================
@@ -2220,6 +2365,20 @@
   // ================= EVENT BINDINGS =================
   qsa(".nav-item").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   $("btn-sidebar-collapse").addEventListener("click", () => applySidebarState(state.sidebarWidth, !state.sidebarCollapsed, true));
+  $("btn-sidebar-edge-toggle").addEventListener("click", () => applySidebarState(state.sidebarWidth, !state.sidebarCollapsed, true));
+  $("brand-orb-btn").addEventListener("click", () => {
+    if (state.sidebarCollapsed) applySidebarState(state.sidebarWidth, false, true);
+  });
+  $("btn-rooms-flyout").addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleRoomsFlyout(e.currentTarget);
+  });
+  document.addEventListener("click", (e) => {
+    const fly = $("rooms-flyout");
+    if (fly && !fly.contains(e.target) && e.target !== $("btn-rooms-flyout") && !$("btn-rooms-flyout").contains(e.target)) {
+      fly.remove();
+    }
+  });
   $("btn-add-room").addEventListener("click", openAddRoomModal);
   $("btn-demo-config").addEventListener("click", openDemoModal);
   $("btn-demo-toggle").addEventListener("click", async () => {
@@ -2456,14 +2615,14 @@
   }
 
   function handlePreviewRpc(method) {
-    if (method === "check_updates") return Promise.resolve({ ok: true, has_update: false, release: { tag_name: "v4.0.1", teacher_url: "https://example.com", student_url: "https://example.com" } });
+    if (method === "check_updates") return Promise.resolve({ ok: true, has_update: false, release: { tag_name: "v4.0.2", teacher_url: "https://example.com", student_url: "https://example.com" } });
     if (method === "list_teacher_monitors") return Promise.resolve({ ok: true, monitors: [{ index: 1, width: 2560, height: 1440 }] });
     if (method === "cycle_monitor") return Promise.resolve({ ok: true, active_monitor: 2 });
     return Promise.resolve({ ok: true, config_public: state.config, mcp_port: 45460, results: {} });
   }
 
   function initPreviewScene(scene) {
-    state.version = "4.0.1";
+    state.version = "4.0.2";
     state.localIps = ["192.168.0.10"];
     state.boundPort = 45455;
     state.mcpPort = 45460;
@@ -2512,14 +2671,14 @@
       ],
     };
     const demoStudents = [
-      { client_id: "pc-1", hostname: "PC1", display_name: "VR1", label: "VR1", username: "VR.AR", ip: "192.168.0.5", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "заготовка.blend (Blender 5.0)", last_ping_ms: 1.4, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
-      { client_id: "pc-2", hostname: "PC2", display_name: "VR2", label: "VR2", username: "VR.AR", ip: "192.168.0.27", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "Рабочий стол", last_ping_ms: 2.1, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-3", hostname: "PC3", display_name: "VR3", label: "VR3", username: "VR.AR", ip: "192.168.0.61", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "main.rs (Visual Studio Code)", last_ping_ms: 1.8, active_monitor: 2, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
-      { client_id: "pc-4", hostname: "PC4", display_name: "VR4", label: "VR4", username: "VR.AR", ip: "192.168.0.29", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "ракета_12_группа.blend", last_ping_ms: 1.2, active_monitor: 1, monitors: [{ index: 1, width: 2560, height: 1440 }] },
-      { client_id: "pc-5", hostname: "PC5", display_name: "VR5", label: "VR5", username: "VR.AR", ip: "192.168.0.46", classroom_id: "VR", app_version: "4.0.1", online: true, locked: true, active_window: "Roblox Player", last_ping_ms: 2.5, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-6", hostname: "PC6", display_name: "VR6", label: "VR6", username: "VR.AR", ip: "192.168.0.49", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "Unity 6 (VRScene.unity)", last_ping_ms: 1.7, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-1", hostname: "PC1", display_name: "VR1", label: "VR1", username: "VR.AR", ip: "192.168.0.5", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "заготовка.blend (Blender 5.0)", last_ping_ms: 1.4, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
+      { client_id: "pc-2", hostname: "PC2", display_name: "VR2", label: "VR2", username: "VR.AR", ip: "192.168.0.27", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "Рабочий стол", last_ping_ms: 2.1, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-3", hostname: "PC3", display_name: "VR3", label: "VR3", username: "VR.AR", ip: "192.168.0.61", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "main.rs (Visual Studio Code)", last_ping_ms: 1.8, active_monitor: 2, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
+      { client_id: "pc-4", hostname: "PC4", display_name: "VR4", label: "VR4", username: "VR.AR", ip: "192.168.0.29", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "ракета_12_группа.blend", last_ping_ms: 1.2, active_monitor: 1, monitors: [{ index: 1, width: 2560, height: 1440 }] },
+      { client_id: "pc-5", hostname: "PC5", display_name: "VR5", label: "VR5", username: "VR.AR", ip: "192.168.0.46", classroom_id: "VR", app_version: "4.0.2", online: true, locked: true, active_window: "Roblox Player", last_ping_ms: 2.5, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-6", hostname: "PC6", display_name: "VR6", label: "VR6", username: "VR.AR", ip: "192.168.0.49", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "Unity 6 (VRScene.unity)", last_ping_ms: 1.7, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
       { client_id: "pc-7", hostname: "PC7", display_name: "VR7", label: "VR7", username: "VR.AR", ip: "192.168.0.52", classroom_id: "VR", app_version: "3.5.5", online: true, locked: false, active_window: "index.html (VS Code)", last_ping_ms: 3.0, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-8", hostname: "PC8", display_name: "VR8", label: "VR8", username: "VR.AR", ip: "192.168.0.58", classroom_id: "VR", app_version: "4.0.1", online: false, locked: false, active_window: "Нет подключения", last_ping_ms: null, active_monitor: 1, monitors: [] },
+      { client_id: "pc-8", hostname: "PC8", display_name: "VR8", label: "VR8", username: "VR.AR", ip: "192.168.0.58", classroom_id: "VR", app_version: "4.0.2", online: false, locked: false, active_window: "Нет подключения", last_ping_ms: null, active_monitor: 1, monitors: [] },
     ];
     demoStudents.forEach((s) => state.students.set(s.client_id, s));
     state.activeRoomFilter = "VR";

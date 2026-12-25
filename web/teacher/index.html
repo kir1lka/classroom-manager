@@ -25,7 +25,7 @@
         </div>
         <div>
           <h1 id="auth-title">Classroom Manager</h1>
-          <p id="auth-subtitle" class="muted">Liquid Glass Edition, v4.0.1</p>
+          <p id="auth-subtitle" class="muted">Liquid Glass Edition, v4.0.2</p>
         </div>
       </div>
 
@@ -93,22 +93,24 @@
     <!-- FLOATING LEFT LIQUID GLASS SIDEBAR (COLLAPSIBLE & RESIZABLE) -->
     <aside id="sidebar" class="sidebar glass glass-sidebar">
       <div class="sidebar-brand">
-        <div class="brand-orb" title="Classroom Manager">
+        <div id="brand-orb-btn" class="brand-orb" title="Classroom Manager">
           <img src="/icon.png" alt="CM" onerror="this.style.display='none';this.parentElement.classList.add('fallback');" />
           <span class="brand-glyph">CM</span>
         </div>
         <div class="brand-text sb-hide">
           <div class="brand-name">Classroom</div>
           <div class="brand-meta">
-            <span id="app-version-pill" class="ver-pill">v4.0.1</span>
+            <span id="app-version-pill" class="ver-pill">v4.0.2</span>
             <button id="update-pill" class="update-pill hidden" type="button" title="Доступно обновление">
               <span class="update-dot"></span>
               <span id="update-pill-text">Обновить</span>
             </button>
           </div>
         </div>
-        <button id="btn-sidebar-collapse" class="mini-icon-btn sb-collapse-btn" type="button" title="Свернуть боковую панель"></button>
+        <button id="btn-sidebar-collapse" class="mini-icon-btn sb-collapse-btn sb-hide" type="button" title="Свернуть боковую панель"></button>
       </div>
+
+      <button id="btn-sidebar-edge-toggle" class="sb-edge-toggle" type="button" title="Свернуть или развернуть панель"></button>
 
       <div class="sidebar-body">
         <!-- MULTI-ROOM SWITCHER -->
@@ -117,7 +119,11 @@
             <span class="section-label">Кабинеты</span>
             <button id="btn-add-room" class="mini-icon-btn" type="button" title="Добавить кабинет"></button>
           </div>
-          <div id="room-pills" class="room-pills"></div>
+          <div id="room-pills" class="room-pills sb-hide"></div>
+          <button id="btn-rooms-flyout" class="sb-rooms-tile" type="button" title="Кабинеты">
+            <span data-icon="layers"></span>
+            <span id="sb-rooms-code" class="sb-rooms-code">Все</span>
+          </button>
         </div>
 
         <!-- NAVIGATION -->
@@ -494,7 +500,6 @@
 
       <div class="hud-seg" role="group" aria-label="Режим управления">
         <button class="seg-btn active" data-hud-mode="view" type="button">Наблюдение</button>
-        <button class="seg-btn" data-hud-mode="control" type="button">Управление</button>
         <button class="seg-btn" data-hud-mode="takeover" type="button">Взять на себя</button>
         <button class="seg-btn" data-hud-mode="pointer" type="button">Показать на ПК</button>
       </div>
@@ -509,7 +514,7 @@
         <button id="hud-quality-gear" class="btn btn-icon sm" type="button" title="Тонкая настройка качества и FPS">
           <span data-icon="sliders"></span>
         </button>
-        <button id="hud-syskey-btn" class="btn btn-sm" type="button" title="Перехватывать Win, Alt+Tab, Alt+F4 только когда окно активно">Блок Win</button>
+        <button id="hud-syskey-btn" class="btn btn-sm" type="button" title="Перехватывать Win, Alt+Tab, Alt+F4 на ПК ученика (включается автоматически при управлении)">Клавиши Win/Alt</button>
         <button id="hud-lock-btn" class="btn btn-danger btn-sm" type="button">Забанить</button>
         <button id="hud-power-btn" class="btn btn-icon sm" type="button" title="Питание этого ПК"></button>
         <button id="hud-fs-btn" class="btn btn-icon sm" type="button" title="Полный экран (F11)"></button>

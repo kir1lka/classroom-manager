@@ -49,7 +49,7 @@ mod imp {
             }
             let intercept = matches!(vk, 0x5D | 0x2C) // Apps, PrintScreen
                 || (alt_down && matches!(vk, 0x09 | 0x1B | 0x20 | 0x73)) // Alt+Tab/Esc/Space/F4
-                || (ctrl_down && vk == 0x1B) // Ctrl+Esc
+                || (ctrl_down && vk == 0x1B) // Ctrl+Esc / Ctrl+Shift+Esc
                 || WIN_HELD.load(Ordering::Relaxed);
             if intercept {
                 emit(json!({ "event": if is_up { "key_up" } else { "key_down" }, "vk": vk, "scan": scan, "extended": extended }));
