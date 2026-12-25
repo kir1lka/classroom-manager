@@ -7,11 +7,16 @@ __pycache__/
 .venv/
 venv/
 
-# PyInstaller build artifacts
+# Rust / Cargo build artifacts
+/target/
+
+# PyInstaller / release build artifacts
 build/
 dist/
 Student_Pack/
 *.spec
+*.old
+*.new.exe
 
 # Local runtime secrets, certs & configs (never commit!)
 certs/

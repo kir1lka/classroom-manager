@@ -1,1 +1,0 @@
-"""Teacher GUI package."""

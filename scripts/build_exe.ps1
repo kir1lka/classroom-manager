@@ -1,110 +1,45 @@
 ﻿<#
 .SYNOPSIS
-    Builds standalone Windows executables:
+    3-Stage Pure Rust Release Build for Classroom Manager v4.0.0 (zero Python / zero PyInstaller).
+    Outputs:
       - dist\ClassroomTeacher.exe
       - dist\ClassroomStudent.exe
+      - dist\ClassroomManagerSetup.exe (embeds both EXEs + setup_firewall.ps1)
 #>
 $ErrorActionPreference = "Stop"
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
-Set-Location $ProjectRoot
 
-$Python = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
-if (-not (Test-Path $Python)) {
-    $Python = "python"
-}
+$Root = Split-Path -Parent $PSScriptRoot
+Push-Location $Root
+try {
+    $Dist = Join-Path $Root "dist"
+    New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
-$PyInstaller = Join-Path $ProjectRoot ".venv\Scripts\pyinstaller.exe"
-if (-not (Test-Path $PyInstaller)) {
-    Write-Host "Устанавливаю PyInstaller в .venv..." -ForegroundColor Cyan
-    & (Join-Path $ProjectRoot ".venv\Scripts\pip.exe") install pyinstaller
-}
+    Write-Host "=== [1/3] Сборка ClassroomTeacher.exe и ClassroomStudent.exe (release) ===" -ForegroundColor Cyan
+    cargo build --release -p cm-teacher -p cm-student
+    if ($LASTEXITCODE -ne 0) { throw "Cargo build failed for teacher/student (exit $LASTEXITCODE)" }
 
-$TeacherIco = Join-Path $ProjectRoot "assets\teacher.ico"
-$StudentIco = Join-Path $ProjectRoot "assets\student.ico"
-if ((-not (Test-Path $TeacherIco)) -or (-not (Test-Path $StudentIco))) {
-    Write-Host "`nГенерация иконок приложений (assets\teacher.ico, assets\student.ico)..." -ForegroundColor Cyan
-    $PrevQpa = $env:QT_QPA_PLATFORM
-    $env:QT_QPA_PLATFORM = "offscreen"
-    try {
-        & $Python (Join-Path $ProjectRoot "scripts\generate_icons.py")
-        if ($LASTEXITCODE -ne 0) { throw "generate_icons.py завершился с ошибкой ($LASTEXITCODE)" }
-    } finally {
-        if ($null -eq $PrevQpa) {
-            Remove-Item Env:\QT_QPA_PLATFORM -ErrorAction SilentlyContinue
-        } else {
-            $env:QT_QPA_PLATFORM = $PrevQpa
-        }
+    Copy-Item -Force (Join-Path $Root "target\release\ClassroomTeacher.exe") (Join-Path $Dist "ClassroomTeacher.exe")
+    Copy-Item -Force (Join-Path $Root "target\release\ClassroomStudent.exe") (Join-Path $Dist "ClassroomStudent.exe")
+
+    $tSize = (Get-Item (Join-Path $Dist "ClassroomTeacher.exe")).Length
+    $sSize = (Get-Item (Join-Path $Dist "ClassroomStudent.exe")).Length
+    Write-Host ("  Teacher: {0:N2} МБ | Student: {1:N2} МБ" -f ($tSize/1MB), ($sSize/1MB)) -ForegroundColor Green
+
+    Write-Host "=== [2/3] Сборка ClassroomManagerSetup.exe (встраивание бинарников) ===" -ForegroundColor Cyan
+    cargo build --release -p cm-installer
+    if ($LASTEXITCODE -ne 0) { throw "Cargo build failed for installer (exit $LASTEXITCODE)" }
+
+    Copy-Item -Force (Join-Path $Root "target\release\ClassroomManagerSetup.exe") (Join-Path $Dist "ClassroomManagerSetup.exe")
+    $iSize = (Get-Item (Join-Path $Dist "ClassroomManagerSetup.exe")).Length
+    Write-Host ("  Setup:   {0:N2} МБ" -f ($iSize/1MB)) -ForegroundColor Green
+
+    if ($iSize -le ($tSize + $sSize)) {
+        throw "ClassroomManagerSetup.exe ($iSize bytes) did not embed Teacher ($tSize) + Student ($sSize)!"
     }
+
+    Write-Host "=== [3/3] Готово! Артефакты сохранены в dist\ ===" -ForegroundColor Cyan
+    Get-ChildItem $Dist -Filter "*.exe" | Select-Object Name, @{N="Size_MB";E={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
 }
-
-Write-Host "`n[1/2] Сборка ClassroomTeacher.exe..." -ForegroundColor Cyan
-& $PyInstaller `
-    --noconfirm `
-    --clean `
-    --onefile `
-    --windowed `
-    --name "ClassroomTeacher" `
-    --icon "assets\teacher.ico" `
-    --add-data "assets;assets" `
-    --paths "." `
-    --hidden-import "qasync" `
-    --hidden-import "cryptography" `
-    --hidden-import "mss" `
-    --hidden-import "PIL" `
-    --exclude-module "PySide6.QtWebEngineCore" `
-    --exclude-module "PySide6.QtWebEngineWidgets" `
-    --exclude-module "PySide6.QtPdf" `
-    --exclude-module "PySide6.Qt3DCore" `
-    --exclude-module "PySide6.QtMultimedia" `
-    --exclude-module "PySide6.QtQml" `
-    --exclude-module "PySide6.QtQuick" `
-    "teacher_app\main.py"
-
-Write-Host "`n[2/3] Сборка ClassroomStudent.exe..." -ForegroundColor Cyan
-& $PyInstaller `
-    --noconfirm `
-    --clean `
-    --onefile `
-    --windowed `
-    --name "ClassroomStudent" `
-    --icon "assets\student.ico" `
-    --add-data "assets;assets" `
-    --paths "." `
-    --hidden-import "qasync" `
-    --hidden-import "cryptography" `
-    --hidden-import "mss" `
-    --hidden-import "PIL" `
-    --exclude-module "PySide6.QtWebEngineCore" `
-    --exclude-module "PySide6.QtWebEngineWidgets" `
-    --exclude-module "PySide6.QtPdf" `
-    --exclude-module "PySide6.Qt3DCore" `
-    --exclude-module "PySide6.QtMultimedia" `
-    --exclude-module "PySide6.QtQml" `
-    --exclude-module "PySide6.QtQuick" `
-    "student_app\main.py"
-
-Write-Host "`n[3/3] Сборка единого установщика ClassroomManagerSetup.exe..." -ForegroundColor Cyan
-& $PyInstaller `
-    --noconfirm `
-    --clean `
-    --onefile `
-    --windowed `
-    --name "ClassroomManagerSetup" `
-    --icon "assets\teacher.ico" `
-    --add-data "assets;assets" `
-    --add-data "scripts\setup_firewall.ps1;payload" `
-    --add-binary "dist\ClassroomTeacher.exe;payload" `
-    --add-binary "dist\ClassroomStudent.exe;payload" `
-    --paths "." `
-    --hidden-import "cryptography" `
-    --exclude-module "PySide6.QtWebEngineCore" `
-    --exclude-module "PySide6.QtWebEngineWidgets" `
-    --exclude-module "PySide6.QtPdf" `
-    --exclude-module "PySide6.Qt3DCore" `
-    --exclude-module "PySide6.QtMultimedia" `
-    --exclude-module "PySide6.QtQml" `
-    --exclude-module "PySide6.QtQuick" `
-    "installer_app\main.py"
-
-Write-Host "`nГотово! Собранные файлы:" -ForegroundColor Green
-Get-ChildItem (Join-Path $ProjectRoot "dist\*.exe") | Format-Table Name, @{N="Size (MB)";E={[math]::Round($_.Length/1MB, 1)}}
+finally {
+    Pop-Location
+}

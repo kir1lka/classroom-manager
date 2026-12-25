@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Classroom Student</title>
+<style>
+  /*__LIQUID_GLASS_CSS__*/
+
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+
+  .stu-shell {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    max-width: 640px;
+    border-radius: var(--radius-xl);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    animation: modalIn 0.34s var(--ease-spring) both;
+  }
+
+  .stu-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .stu-logo {
+    width: 46px; height: 46px;
+    border-radius: 14px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(10,132,255,0.28), rgba(191,90,242,0.22));
+    border: 1px solid rgba(255,255,255,0.22);
+    box-shadow: 0 10px 26px rgba(10,132,255,0.24);
+    flex-shrink: 0;
+  }
+
+  .stu-title { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
+  .stu-sub { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; }
+
+  .stu-card {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .field-grid {
+    display: grid;
+    grid-template-columns: 155px 1fr;
+    gap: 10px 14px;
+    align-items: center;
+  }
+  .field-label { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+  .field-row { display: flex; gap: 8px; align-items: center; }
+
+  .err-box {
+    color: #FF6B62;
+    background: var(--danger-soft);
+    border: 1px solid rgba(255,69,58,0.40);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: none;
+  }
+  .err-box.show { display: block; animation: shakeX 0.36s var(--ease-smooth); }
+
+  .countdown-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 10px 0 6px;
+    gap: 14px;
+  }
+  .ring-wrap {
+    position: relative;
+    width: 138px; height: 138px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .ring-wrap svg { transform: rotate(-90deg); width: 138px; height: 138px; }
+  .ring-num {
+    position: absolute;
+    font-size: 38px;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    color: #FF5B51;
+    text-shadow: 0 0 24px rgba(255,69,58,0.55);
+  }
+  .ring-sub {
+    position: absolute;
+    bottom: 28px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+  }
+
+  .actions-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    justify-content: flex-end;
+    padding-top: 4px;
+  }
+  .actions-bar .spacer { flex: 1; }
+</style>
+</head>
+<body>
+  <div id="root" class="stu-shell glass glass-card"></div>
+
+<script>
+/*__UI_KIT_JS__*/
+</script>
+<script>
+(function () {
+  "use strict";
+  CMUI.ensureAurora();
+  const root = document.getElementById("root");
+  let countdownTimer = null;
+
+  function send(msg) {
+    if (window.ipc && window.ipc.postMessage) {
+      window.ipc.postMessage(JSON.stringify(msg));
+    }
+  }
+
+  function eyeButton(inputId) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-icon";
+    btn.tabIndex = -1;
+    btn.innerHTML = CMUI.icon("eye", 16);
+    btn.title = "Показать или скрыть";
+    btn.addEventListener("click", () => {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      btn.innerHTML = CMUI.icon(show ? "eyeOff" : "eye", 16);
+    });
+    return btn;
+  }
+
+  function showErr(el, text) {
+    el.textContent = text;
+    el.classList.remove("show");
+    void el.offsetWidth;
+    el.classList.add("show");
+  }
+
+  function renderPassword(init) {
+    root.style.maxWidth = "430px";
+    root.innerHTML = `
+      <div class="stu-header">
+        <div class="stu-logo" style="color:var(--accent-bright);">${CMUI.icon("shield", 22)}</div>
+        <div>
+          <div class="stu-title">${CMUI.escapeHtml(init.title || "Требуется пароль")}</div>
+          <div class="stu-sub">Classroom Student v${CMUI.escapeHtml(init.version || "4.0.0")} • Защита администратора</div>
+        </div>
+      </div>
+      <div class="glass-inset stu-card">
+        <div class="section-label">Пароль администратора / учителя</div>
+        <div class="field-row">
+          <input id="pw-input" type="password" class="input" placeholder="Введите пароль..." autofocus />
+          <span id="pw-eye"></span>
+        </div>
+        <div id="pw-err" class="err-box"></div>
+      </div>
+      <div class="actions-bar">
+        <button id="pw-cancel" class="btn">Отмена</button>
+        <button id="pw-ok" class="btn btn-primary">${CMUI.icon("unlock", 15)}<span>Подтвердить</span></button>
+      </div>
+    `;
+    document.getElementById("pw-eye").appendChild(eyeButton("pw-input"));
+    const inp = document.getElementById("pw-input");
+    const err = document.getElementById("pw-err");
+    const submit = () => {
+      const val = inp.value;
+      if (!val) {
+        showErr(err, "Введите пароль для продолжения.");
+        return;
+      }
+      document.getElementById("pw-ok").classList.add("is-loading");
+      send({ action: "verify_password", password: val });
+    };
+    document.getElementById("pw-ok").addEventListener("click", submit);
+    document.getElementById("pw-cancel").addEventListener("click", () => send({ action: "cancel" }));
+    inp.addEventListener("keydown", (e) => {
+      err.classList.remove("show");
+      if (e.key === "Enter") submit();
+      if (e.key === "Escape") send({ action: "cancel" });
+    });
+    window.__ON_AUTH_ERROR__ = (msg) => {
+      document.getElementById("pw-ok").classList.remove("is-loading");
+      showErr(err, msg || "Неверный пароль. Проверьте раскладку.");
+      inp.select();
+      inp.focus();
+    };
+    setTimeout(() => inp.focus(), 60);
+  }
+
+  function renderSettings(init) {
+    const cfg = init.config || {};
+    const firstRun = !!init.firstRun;
+    root.style.maxWidth = "640px";
+    root.innerHTML = `
+      <div class="stu-header">
+        <div class="stu-logo" style="color:var(--accent-bright);">${CMUI.icon("monitor", 22)}</div>
+        <div style="flex:1;min-width:0;">
+          <div class="stu-title">${firstRun ? "Первичная настройка агента" : "Настройки рабочего места"}</div>
+          <div class="stu-sub">Classroom Student v${CMUI.escapeHtml(init.version || "4.0.0")} • ${CMUI.escapeHtml(init.status || "Готов")}</div>
+        </div>
+        ${!firstRun ? `<span class="badge ${String(init.status || "").includes("CONNECTED") ? "badge-online" : "badge-accent"}">${CMUI.escapeHtml(String(init.status || "").includes("CONNECTED") ? "ONLINE" : "ПОИСК")}</span>` : ""}
+      </div>
+
+      <div class="glass-inset stu-card">
+        <div class="section-label">Подключение к классу</div>
+        <div class="field-grid">
+          <div class="field-label">ID кабинета:</div>
+          <input id="s-room" class="input" placeholder="Например: Cab-101 или VR1" value="${CMUI.escapeHtml(cfg.classroom_id || "Cab-101")}" />
+
+          <div class="field-label">Ключ класса (PSK):</div>
+          <div class="field-row">
+            <input id="s-secret" type="password" class="input mono" placeholder="Скопируйте у учителя" value="${CMUI.escapeHtml(cfg.class_secret || "")}" />
+            <span id="s-sec-eye"></span>
+          </div>
+
+          <div class="field-label">Имя этого ПК:</div>
+          <input id="s-name" class="input" placeholder="Например: Парта-01 или PC1" value="${CMUI.escapeHtml(cfg.display_name || "")}" />
+
+          <div class="field-label">Резервные IP учителя:</div>
+          <input id="s-manual" class="input mono" placeholder="Необязательно (через запятую: 192.168.0.10:45455)" value="${CMUI.escapeHtml(cfg.manual_host || "")}" />
+        </div>
+        <label class="check-row" style="margin-top:2px;">
+          <input id="s-disc" type="checkbox" ${cfg.discovery_enabled !== false ? "checked" : ""} />
+          <span>Автоматически находить всех учителей в LAN (без статических IP)</span>
+        </label>
+      </div>
+
+      <div class="glass-inset stu-card">
+        <div class="section-label">Локальная защита агента</div>
+        <div class="field-grid">
+          <div class="field-label">${firstRun ? "Пароль защиты:" : "Новый пароль:"}</div>
+          <div class="field-row">
+            <input id="s-pwd" type="password" class="input" placeholder="${firstRun ? "Минимум 4 символа" : "Оставьте пустым, чтобы не менять"}" />
+            <span id="s-pwd-eye"></span>
+          </div>
+          <div class="field-label">Подтверждение:</div>
+          <input id="s-pwd2" type="password" class="input" placeholder="Повторите пароль" />
+          <div class="field-label">Горячая клавиша:</div>
+          <input id="s-hk" class="input mono" value="${CMUI.escapeHtml(cfg.hotkey || "Ctrl+Alt+Shift+M")}" />
+        </div>
+      </div>
+
+      <div id="s-err" class="err-box"></div>
+
+      <div class="actions-bar">
+        ${!firstRun ? `<button id="s-unlock" class="btn btn-warning">${CMUI.icon("unlock", 15)}<span>Снять бан</span></button>` : ""}
+        ${!firstRun ? `<button id="s-exit" class="btn btn-danger">${CMUI.icon("power", 15)}<span>Закрыть агент</span></button>` : ""}
+        <div class="spacer"></div>
+        <button id="s-cancel" class="btn">Отмена</button>
+        <button id="s-save" class="btn btn-primary">${CMUI.icon("check", 15)}<span>${firstRun ? "Сохранить и подключиться" : "Сохранить"}</span></button>
+      </div>
+    `;
+    document.getElementById("s-sec-eye").appendChild(eyeButton("s-secret"));
+    document.getElementById("s-pwd-eye").appendChild(eyeButton("s-pwd"));
+    const err = document.getElementById("s-err");
+
+    document.getElementById("s-cancel").addEventListener("click", () => send({ action: "cancel" }));
+    if (!firstRun) {
+      document.getElementById("s-unlock").addEventListener("click", () => send({ action: "unlock_local" }));
+      document.getElementById("s-exit").addEventListener("click", () => send({ action: "exit_agent" }));
+    }
+    document.getElementById("s-save").addEventListener("click", () => {
+      const room = document.getElementById("s-room").value.trim();
+      const secret = document.getElementById("s-secret").value.trim();
+      const displayName = document.getElementById("s-name").value.trim();
+      const manualHost = document.getElementById("s-manual").value.trim();
+      const discovery = document.getElementById("s-disc").checked;
+      const pwd = document.getElementById("s-pwd").value;
+      const pwd2 = document.getElementById("s-pwd2").value;
+      const hotkey = document.getElementById("s-hk").value.trim() || "Ctrl+Alt+Shift+M";
+
+      if (!room) return showErr(err, "Укажите ID кабинета (например, Cab-101).");
+      if (secret.length < 6) return showErr(err, "Ключ класса (PSK) должен быть не короче 6 символов.");
+      if (firstRun && pwd.length < 4) return showErr(err, "Задайте пароль защиты (минимум 4 символа).");
+      if (pwd || pwd2) {
+        if (pwd.length < 4) return showErr(err, "Новый пароль должен содержать минимум 4 символа.");
+        if (pwd !== pwd2) return showErr(err, "Пароли не совпадают.");
+      }
+
+      document.getElementById("s-save").classList.add("is-loading");
+      send({
+        action: "save_settings",
+        classroom_id: room,
+        class_secret: secret,
+        display_name: displayName,
+        manual_host: manualHost,
+        discovery_enabled: discovery,
+        new_password: pwd,
+        hotkey,
+      });
+    });
+  }
+
+  function renderMessage(init) {
+    root.style.maxWidth = "460px";
+    root.innerHTML = `
+      <div class="stu-header">
+        <div class="stu-logo" style="color:var(--accent-bright);">${CMUI.icon("message", 22)}</div>
+        <div>
+          <div class="stu-title">${CMUI.escapeHtml(init.title || "Сообщение от учителя")}</div>
+          <div class="stu-sub">Classroom Manager</div>
+        </div>
+      </div>
+      <div class="glass-inset stu-card" style="font-size:15px;line-height:1.55;white-space:pre-line;" class="selectable">
+        ${CMUI.escapeHtml(init.text || "")}
+      </div>
+      <div class="actions-bar">
+        <button id="m-ok" class="btn btn-primary">${CMUI.icon("check", 15)}<span>Понятно</span></button>
+      </div>
+    `;
+    document.getElementById("m-ok").addEventListener("click", () => send({ action: "cancel" }));
+  }
+
+  function renderCountdown(init) {
+    const isReboot = init.powerAction === "reboot";
+    const total = Math.max(1, Number(init.seconds) || 15);
+    let rem = total;
+    const circum = 2 * Math.PI * 56;
+    root.style.maxWidth = "440px";
+    root.innerHTML = `
+      <div class="stu-header">
+        <div class="stu-logo" style="color:#FF5B51;background:rgba(255,69,58,0.18);border-color:rgba(255,105,97,0.45);">${CMUI.icon("power", 24)}</div>
+        <div>
+          <div class="stu-title">${isReboot ? "Перезагрузка компьютера" : "Выключение компьютера"}</div>
+          <div class="stu-sub">Команда отправлена преподавателем</div>
+        </div>
+      </div>
+      <div class="glass-inset stu-card">
+        <div class="countdown-hero">
+          <div class="ring-wrap">
+            <svg viewBox="0 0 132 132">
+              <circle cx="66" cy="66" r="56" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="9"></circle>
+              <circle id="cd-ring" cx="66" cy="66" r="56" fill="none" stroke="#FF453A" stroke-width="9"
+                stroke-linecap="round" stroke-dasharray="${circum}" stroke-dashoffset="0"
+                style="transition:stroke-dashoffset 0.9s linear;"></circle>
+            </svg>
+            <div id="cd-num" class="ring-num">${rem}</div>
+            <div class="ring-sub">сек</div>
+          </div>
+          <div class="muted" style="text-align:center;line-height:1.45;font-size:13px;">
+            Если ничего не нажимать, компьютер автоматически ${isReboot ? "перезагрузится" : "выключится"} по окончании таймера.
+          </div>
+        </div>
+      </div>
+      <div class="actions-bar" style="justify-content:stretch;">
+        <button id="cd-cancel" class="btn btn-lg" style="flex:1;">${isReboot ? "Не перезагружать" : "Не выключать"}</button>
+        <button id="cd-now" class="btn btn-danger btn-lg" style="flex:1;">${CMUI.icon("power", 16)}<span>${isReboot ? "Перезагрузить сейчас" : "Выключить сейчас"}</span></button>
+      </div>
+    `;
+    const ring = document.getElementById("cd-ring");
+    const num = document.getElementById("cd-num");
+    const fireNow = () => {
+      if (countdownTimer) clearInterval(countdownTimer);
+      send({ action: "power_execute", power_action: isReboot ? "reboot" : "shutdown" });
+    };
+    document.getElementById("cd-now").addEventListener("click", fireNow);
+    document.getElementById("cd-cancel").addEventListener("click", () => {
+      if (countdownTimer) clearInterval(countdownTimer);
+      send({ action: "cancel" });
+    });
+    countdownTimer = setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) {
+        fireNow();
+        return;
+      }
+      num.textContent = String(rem);
+      const frac = 1 - rem / total;
+      ring.style.strokeDashoffset = String(circum * frac);
+    }, 1000);
+  }
+
+  window.__INIT_STUDENT_DIALOG__ = function (init) {
+    if (countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+    const mode = init.mode || "password";
+    if (mode === "password") renderPassword(init);
+    else if (mode === "settings" || mode === "setup") renderSettings({ ...init, firstRun: mode === "setup" });
+    else if (mode === "message") renderMessage(init);
+    else if (mode === "countdown") renderCountdown(init);
+  };
+
+  send({ action: "ready" });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Установщик — Classroom Manager v4.0.0</title>
+  <style>/*__LIQUID_GLASS_CSS__*/</style>
+  <style>
+    /* STRICT DARK LIQUID GLASS INSTALLER — NO THEME TOGGLE */
+    .hidden { display: none !important; }
+    .setup-shell {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: 246px minmax(0, 1fr);
+      gap: 16px;
+    }
+    .setup-side {
+      display: flex;
+      flex-direction: column;
+      padding: 18px 14px;
+      gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-orb {
+      width: 44px; height: 44px;
+      border-radius: 14px;
+      display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(135deg, #0A84FF 0%, #BF5AF2 100%);
+      box-shadow: 0 10px 26px rgba(10, 132, 255, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+      color: #fff; font-weight: 900; font-size: 16px; flex-shrink: 0;
+    }
+    .brand-title { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+    .brand-sub { font-size: 11px; color: var(--text-muted); margin-top: 3px; font-family: var(--font-mono); }
+
+    .nav-list { display: flex; flex-direction: column; gap: 5px; }
+    .nav-item {
+      position: relative; overflow: hidden;
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit; font-size: 13px; font-weight: 600;
+      cursor: pointer; text-align: left;
+      transition: all 0.22s var(--ease-spring);
+    }
+    .nav-item:hover { background: var(--btn-bg); color: var(--text); transform: translateX(2px); }
+    .nav-item.active {
+      background: var(--accent-soft);
+      border-color: rgba(10, 132, 255, 0.45);
+      color: #FFFFFF;
+    }
+    .nav-item.active svg { color: var(--accent-bright); }
+
+    .side-foot {
+      margin-top: auto;
+      padding: 12px;
+      display: flex; flex-direction: column; gap: 8px;
+      font-size: 11.5px; color: var(--text-muted); line-height: 1.45;
+    }
+    .side-foot a {
+      color: var(--accent-bright);
+      text-decoration: none;
+      display: inline-flex; align-items: center; gap: 6px;
+      font-weight: 600; cursor: pointer;
+    }
+    .side-foot a:hover { text-decoration: underline; }
+
+    .setup-stage {
+      min-width: 0; min-height: 0;
+      display: flex; flex-direction: column;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .pane { display: none; flex-direction: column; gap: 14px; }
+    .pane.active { display: flex; animation: pageEnter 0.28s var(--ease-spring) both; }
+
+    .pane-head { padding: 18px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .pane-head h1 { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
+    .pane-head p { color: var(--text-muted); font-size: 12.5px; margin-top: 3px; }
+
+    .role-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .role-card {
+      padding: 16px;
+      border-radius: 16px;
+      background: var(--glass-card);
+      border: 1.5px solid var(--rim-border);
+      cursor: pointer;
+      display: flex; flex-direction: column; gap: 8px;
+      transition: all 0.24s var(--ease-spring);
+      box-shadow: var(--shadow-card);
+    }
+    .role-card:hover { transform: translateY(-2px); border-color: var(--rim-hover); background: var(--glass-card-hover); }
+    .role-card.active {
+      border-color: var(--accent-bright);
+      background: linear-gradient(155deg, rgba(10, 132, 255, 0.24), rgba(191, 90, 242, 0.12));
+      box-shadow: 0 12px 30px rgba(10, 132, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+    .role-ic {
+      width: 38px; height: 38px; border-radius: 11px;
+      background: var(--accent-soft); color: var(--accent-bright);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .role-name { font-size: 14.5px; font-weight: 800; }
+    .role-desc { font-size: 12px; color: var(--text-muted); line-height: 1.42; }
+
+    .card { padding: 13px 16px; display: flex; flex-direction: column; gap: 9px; }
+    .path-row { display: flex; gap: 8px; }
+    .opts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 11.8px; font-weight: 600; color: var(--text-secondary); }
+
+    .precfg-box {
+      padding: 13px; border-radius: 12px;
+      background: var(--glass-inset); border: 1px solid var(--rim-border);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .install-log {
+      background: var(--code-bg);
+      border: 1px solid var(--rim-border);
+      border-radius: 11px;
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+      max-height: 150px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+    .err-banner {
+      padding: 10px 13px; border-radius: 11px;
+      background: var(--danger-soft); border: 1px solid rgba(255, 69, 58, 0.45);
+      color: #FF8780; font-size: 12.5px; font-weight: 600;
+    }
+
+    .step-card { padding: 16px 18px; display: flex; gap: 14px; align-items: flex-start; }
+    .step-num {
+      width: 34px; height: 34px; border-radius: 11px; flex-shrink: 0;
+      background: linear-gradient(135deg, #0A84FF, #BF5AF2);
+      color: #fff; font-weight: 900; font-size: 15px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .step-card h3 { font-size: 14.5px; font-weight: 800; margin-bottom: 4px; }
+    .step-card p { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+
+    details.faq {
+      border-radius: 14px;
+      background: var(--glass-card);
+      border: 1px solid var(--rim-border);
+      overflow: hidden;
+    }
+    details.faq summary {
+      padding: 13px 16px;
+      font-weight: 700; cursor: pointer; list-style: none;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    details.faq summary::after { content: "+"; font-size: 17px; color: var(--accent-bright); }
+    details.faq[open] summary::after { content: "−"; }
+    details.faq .faq-body { padding: 0 16px 14px; color: var(--text-secondary); font-size: 12.5px; line-height: 1.55; }
+
+    .cmd-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+    .cmd-pre {
+      background: var(--code-bg); border: 1px solid var(--rim-border);
+      border-radius: 10px; padding: 10px 12px;
+      font-family: var(--font-mono); font-size: 11.8px;
+      color: #8DD5FF; overflow-x: auto; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="aurora-bg" aria-hidden="true">
+    <div class="aurora-orb o1"></div>
+    <div class="aurora-orb o2"></div>
+    <div class="aurora-orb o3"></div>
+    <div class="aurora-orb o4"></div>
+  </div>
+
+  <div class="setup-shell">
+    <!-- LEFT DARK GLASS NAVIGATION (NO THEME TOGGLE) -->
+    <aside class="setup-side glass glass-sidebar">
+      <div class="brand">
+        <div class="brand-orb">CM</div>
+        <div>
+          <div class="brand-title">Classroom Manager</div>
+          <div class="brand-sub" id="setup-version">Setup · v4.0.0</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-pane="install" type="button">
+          <span data-ic="download"></span><span>Установка</span>
+        </button>
+        <button class="nav-item" data-pane="guide" type="button">
+          <span data-ic="book"></span><span>Инструкция</span>
+        </button>
+        <button class="nav-item" data-pane="troubleshoot" type="button">
+          <span data-ic="lifeBuoy"></span><span>Решение проблем</span>
+        </button>
+        <button class="nav-item" data-pane="commands" type="button">
+          <span data-ic="terminal"></span><span>Полезные команды</span>
+        </button>
+      </nav>
+
+      <div class="side-foot glass-inset">
+        <div>Полностью нативная сборка Rust + WebView2. Без Python и без зависаний.</div>
+        <a data-ext="https://github.com/kir1lka/classroom-manager"><span data-ic="external"></span> Репозиторий GitHub</a>
+        <a data-ext="https://github.com/kir1lka/classroom-manager/releases"><span data-ic="external"></span> Страница релизов</a>
+      </div>
+    </aside>
+
+    <!-- STAGE -->
+    <main class="setup-stage">
+      <!-- PANE 1: INSTALL -->
+      <section id="pane-install" class="pane active">
+        <div class="pane-head glass glass-bar">
+          <div>
+            <h1>Мастер установки</h1>
+            <p>Выберите роль компьютера — всё необходимое настроится за один клик</p>
+          </div>
+          <span class="badge badge-accent">Rust · v4.0.0</span>
+        </div>
+
+        <div class="role-grid" id="role-grid">
+          <div class="role-card active" data-role="teacher">
+            <div class="role-ic" data-ic="monitor"></div>
+            <div class="role-name">ПК Учителя</div>
+            <div class="role-desc">Панель управления экранами, 60 FPS, раздача файлов, демонстрация и MCP-сервер.</div>
+          </div>
+          <div class="role-card" data-role="student">
+            <div class="role-ic" data-ic="users"></div>
+            <div class="role-name">ПК Ученика</div>
+            <div class="role-desc">Лёгкий фоновый агент с автозапуском, блокировкой экрана и курсором препода.</div>
+          </div>
+          <div class="role-card" data-role="both">
+            <div class="role-ic" data-ic="sparkle"></div>
+            <div class="role-name">Полный комплект</div>
+            <div class="role-desc">Оба приложения на одном компьютере для тестирования или универсального зала.</div>
+          </div>
+        </div>
+
+        <div class="card glass glass-card">
+          <div class="field">
+            <label for="install-dir">Папка установки</label>
+            <div class="path-row">
+              <input id="install-dir" class="input mono" type="text" value="C:\Users\User\AppData\Local\Programs\ClassroomManager" />
+              <button id="btn-pick-dir" class="btn" type="button">Обзор...</button>
+            </div>
+          </div>
+
+          <div class="opts-grid">
+            <label class="check-row"><input id="opt-firewall" type="checkbox" checked /><span>Открыть порты в Брандмауэре Windows</span></label>
+            <label class="check-row"><input id="opt-autostart" type="checkbox" checked /><span>Добавить в автозагрузку Windows</span></label>
+            <label class="check-row"><input id="opt-shortcuts" type="checkbox" checked /><span>Ярлыки на Рабочем столе и в Пуске</span></label>
+            <label class="check-row"><input id="opt-launch" type="checkbox" checked /><span>Запустить сразу после установки</span></label>
+          </div>
+
+          <label id="precfg-toggle-wrap" class="check-row hidden">
+            <input id="opt-precfg" type="checkbox" checked />
+            <span><b>Преднастроить агента ученика прямо сейчас</b> (чтобы сразу подключился)</span>
+          </label>
+
+          <div id="precfg-box" class="precfg-box hidden">
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="st-room">ID кабинета *</label>
+                <input id="st-room" class="input" type="text" placeholder="LAB-101" />
+              </div>
+              <div class="field">
+                <label for="st-psk">Ключ класса (PSK) *</label>
+                <input id="st-psk" class="input mono" type="text" placeholder="Минимум 4 символа" />
+              </div>
+              <div class="field">
+                <label for="st-name">Имя этого ПК (необязательно)</label>
+                <input id="st-name" class="input" type="text" placeholder="PC1" />
+              </div>
+              <div class="field">
+                <label for="st-hosts">IP учителя (если другая подсеть)</label>
+                <input id="st-hosts" class="input mono" type="text" placeholder="Автопоиск по LAN" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="st-pw">Пароль администратора ученика (для выхода/настроек) *</label>
+              <input id="st-pw" class="input" type="password" placeholder="Минимум 4 символа" />
+            </div>
+          </div>
+
+          <div id="install-error" class="err-banner hidden"></div>
+
+          <div style="display:flex;align-items:center;gap:12px;">
+            <button id="btn-install" class="btn btn-primary btn-lg" type="button" style="flex:1;">
+              <span data-ic="download"></span>
+              <span>Установить Classroom Manager v4.0.0</span>
+            </button>
+          </div>
+
+          <div id="progress-wrap" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <span id="progress-step" style="font-weight:700;">Подготовка...</span>
+              <span id="progress-pct" class="mono">0%</span>
+            </div>
+            <div class="progress"><div id="progress-fill" class="progress-fill" style="width:0%"></div></div>
+            <div id="install-log" class="install-log selectable"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANE 2: GUIDE -->
+      <section id="pane-guide" class="pane">
+        <div class="pane-head glass glass-bar">
+          <div>
+            <h1>Быстрая инструкция</h1>
+            <p>Запуск компьютерного класса за 3 простых шага</p>
+          </div>
+        </div>
+        <div class="step-card glass glass-card">
+          <div class="step-num">1</div>
+          <div>
+            <h3>Установите «ПК Учителя»</h3>
+            <p>При первом запуске создайте пароль учителя, укажите ID кабинета (например, <b>LAB-101</b>) и сохраните сгенерированный ключ класса (PSK). Если у вас несколько студий — добавляйте дополнительные кабинеты кнопкой «+» в левой панели.</p>
+          </div>
+        </div>
+        <div class="step-card glass glass-card">
+          <div class="step-num">2</div>
+          <div>
+            <h3>Откройте порты в Брандмауэре</h3>
+            <p>Галочка «Открыть порты в Брандмауэре Windows» автоматически разрешает TCP <b>45455</b> (TLS-поток) и UDP <b>45454</b> (автопоиск по локальной сети). Если отменили запрос UAC — запустите скрипт <code>setup_firewall.ps1</code> от имени администратора.</p>
+          </div>
+        </div>
+        <div class="step-card glass glass-card">
+          <div class="step-num">3</div>
+          <div>
+            <h3>Установите «ПК Ученика» на компьютеры класса</h3>
+            <p>Включите преднастройку в установщике и укажите тот же ID кабинета и PSK. Агент сам пропишется в автозагрузку, найдёт компьютер учителя в LAN по защищённому каналу и появится на экране сетки. Один ученик может одновременно работать с несколькими учителями!</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANE 3: TROUBLESHOOT -->
+      <section id="pane-troubleshoot" class="pane">
+        <div class="pane-head glass glass-bar">
+          <div>
+            <h1>Решение проблем</h1>
+            <p>Частые вопросы и мгновенная диагностика системы</p>
+          </div>
+          <button id="btn-diag" class="btn btn-primary" type="button">
+            <span data-ic="pulse"></span>
+            <span>Запустить диагностику ПК</span>
+          </button>
+        </div>
+
+        <div id="diag-output" class="install-log hidden selectable"></div>
+
+        <details class="faq" open>
+          <summary>ПК ученика не появляется в сетке учителя</summary>
+          <div class="faq-body">Убедитесь, что оба ПК находятся в одной локальной сети (тип сети в Windows — «Частная»), а ID кабинета и ключ класса (PSK) совпадают до символа. Проверьте порты TCP 45455 и UDP 45454 в Брандмауэре. Если ПК в другой подсети — укажите IP учителя вручную.</div>
+        </details>
+        <details class="faq">
+          <summary>Как открыть настройки или выйти из агента ученика?</summary>
+          <div class="faq-body">Нажмите горячую клавишу <code>Ctrl+Alt+Shift+C</code> (по умолчанию) или кликните правой кнопкой мыши по иконке Classroom в системном трее Windows возле часов и введите пароль администратора.</div>
+        </details>
+        <details class="faq">
+          <summary>Чёрный экран или ошибка WebView2 при запуске</summary>
+          <div class="faq-body">В Windows 10/11 Microsoft Edge WebView2 Runtime обычно установлен по умолчанию. Нажмите «Запустить диагностику ПК» выше — установщик проверит его версию и при необходимости подскажет ссылку на загрузку.</div>
+        </details>
+      </section>
+
+      <!-- PANE 4: COMMANDS -->
+      <section id="pane-commands" class="pane">
+        <div class="pane-head glass glass-bar">
+          <div>
+            <h1>Полезные команды PowerShell</h1>
+            <p>Нажмите «Копировать» и вставьте в терминал учителя или PowerShell</p>
+          </div>
+        </div>
+        <div class="cmd-card glass glass-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <b>Закрыть Chrome, Edge и Яндекс Браузер</b>
+            <button class="btn btn-sm" data-copy="Stop-Process -Name chrome,msedge,browser -Force -ErrorAction SilentlyContinue; 'Готово'">Копировать</button>
+          </div>
+          <pre class="cmd-pre">Stop-Process -Name chrome,msedge,browser -Force -ErrorAction SilentlyContinue; 'Готово'</pre>
+        </div>
+        <div class="cmd-card glass glass-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <b>Открыть порты Classroom Manager вручную (Администратор)</b>
+            <button class="btn btn-sm" data-copy="New-NetFirewallRule -DisplayName 'ClassroomManager TCP' -Direction Inbound -Protocol TCP -LocalPort 45455 -Profile Private,Domain -Action Allow; New-NetFirewallRule -DisplayName 'ClassroomManager UDP' -Direction Inbound -Protocol UDP -LocalPort 45454 -Profile Private,Domain -Action Allow">Копировать</button>
+          </div>
+          <pre class="cmd-pre">New-NetFirewallRule -DisplayName 'ClassroomManager TCP' -Direction Inbound -Protocol TCP -LocalPort 45455 -Profile Private,Domain -Action Allow; New-NetFirewallRule -DisplayName 'ClassroomManager UDP' -Direction Inbound -Protocol UDP -LocalPort 45454 -Profile Private,Domain -Action Allow</pre>
+        </div>
+        <div class="cmd-card glass glass-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <b>Проверить установленные версии файлов</b>
+            <button class="btn btn-sm" data-copy="Get-Item \"$env:LOCALAPPDATA\\Programs\\ClassroomManager\\*.exe\" | Select-Object Name, Length, LastWriteTime">Копировать</button>
+          </div>
+          <pre class="cmd-pre">Get-Item "$env:LOCALAPPDATA\Programs\ClassroomManager\*.exe" | Select-Object Name, Length, LastWriteTime</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>/*__UI_KIT_JS__*/</script>
+  <script>
+    (function () {
+      "use strict";
+      const U = window.CMUI;
+      const isPreview = new URLSearchParams(location.search).get("preview") === "1";
+
+      // Strictly lock dark theme — zero toggle!
+      document.documentElement.setAttribute("data-theme", "dark");
+
+      document.querySelectorAll("[data-ic]").forEach((el) => {
+        el.innerHTML = U.icon(el.dataset.ic, el.closest(".role-ic") ? 20 : 16);
+      });
+
+      let selectedRole = "teacher";
+      const ipcSend = (msg) => {
+        if (window.ipc && typeof window.ipc.postMessage === "function") {
+          window.ipc.postMessage(JSON.stringify(msg));
+        }
+      };
+
+      // Nav tabs
+      document.querySelectorAll(".nav-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
+          document.getElementById(`pane-${btn.dataset.pane}`).classList.add("active");
+        });
+      });
+
+      // Role selection
+      function updateRoleUI() {
+        document.querySelectorAll(".role-card").forEach((c) => {
+          c.classList.toggle("active", c.dataset.role === selectedRole);
+        });
+        const needStudent = selectedRole === "student" || selectedRole === "both";
+        document.getElementById("precfg-toggle-wrap").classList.toggle("hidden", !needStudent);
+        document.getElementById("precfg-box").classList.toggle(
+          "hidden",
+          !(needStudent && document.getElementById("opt-precfg").checked)
+        );
+      }
+      document.querySelectorAll(".role-card").forEach((c) => {
+        c.addEventListener("click", () => {
+          selectedRole = c.dataset.role;
+          updateRoleUI();
+        });
+      });
+      document.getElementById("opt-precfg").addEventListener("change", updateRoleUI);
+
+      document.getElementById("btn-pick-dir").addEventListener("click", () => {
+        ipcSend({ action: "pick_dir", current: document.getElementById("install-dir").value });
+      });
+
+      document.querySelectorAll("[data-ext]").forEach((a) => {
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          ipcSend({ action: "open_url", url: a.dataset.ext });
+        });
+      });
+
+      document.querySelectorAll("[data-copy]").forEach((b) => {
+        b.addEventListener("click", () => U.copyText(b.dataset.copy, "Команда"));
+      });
+
+      document.getElementById("btn-diag").addEventListener("click", () => {
+        const out = document.getElementById("diag-output");
+        out.classList.remove("hidden");
+        out.textContent = "Запуск проверки системы...";
+        if (isPreview) {
+          out.textContent = "WebView2 Runtime: 159.0.4402.78 (OK)\nЛокальный IP: 192.168.0.10\nБрандмауэр: правила TCP 45455 / UDP 45454 активны";
+          return;
+        }
+        ipcSend({ action: "run_diagnostics" });
+      });
+
+      function showErr(msg) {
+        const el = document.getElementById("install-error");
+        el.textContent = msg;
+        el.classList.remove("hidden");
+        el.classList.remove("shake");
+        void el.offsetWidth;
+        el.classList.add("shake");
+      }
+
+      document.getElementById("btn-install").addEventListener("click", () => {
+        document.getElementById("install-error").classList.add("hidden");
+        const installDir = document.getElementById("install-dir").value.trim();
+        if (!installDir) return showErr("Укажите папку установки.");
+
+        const needStudent = (selectedRole === "student" || selectedRole === "both") && document.getElementById("opt-precfg").checked;
+        let studentCfg = null;
+        if (needStudent) {
+          const room = document.getElementById("st-room").value.trim();
+          const psk = document.getElementById("st-psk").value.trim();
+          const pw = document.getElementById("st-pw").value;
+          if (!room) return showErr("Введите ID кабинета для ученика.");
+          if (psk.length < 4) return showErr("Ключ класса (PSK) должен быть не короче 4 символов.");
+          if (pw.length < 4) return showErr("Пароль администратора ученика должен быть не короче 4 символов.");
+          studentCfg = {
+            classroom_id: room,
+            class_secret: psk,
+            display_name: document.getElementById("st-name").value.trim(),
+            manual_hosts: document.getElementById("st-hosts").value.trim(),
+            admin_password: pw,
+          };
+        }
+
+        const btn = document.getElementById("btn-install");
+        btn.disabled = true;
+        btn.classList.add("is-loading");
+        document.getElementById("progress-wrap").classList.remove("hidden");
+        document.getElementById("install-log").textContent = "";
+
+        if (isPreview) {
+          document.getElementById("progress-step").textContent = "Демо-режим предпросмотра";
+          document.getElementById("progress-pct").textContent = "100%";
+          document.getElementById("progress-fill").style.width = "100%";
+          document.getElementById("install-log").textContent = "✓ Скопирован ClassroomTeacher.exe\n✓ Настроены правила Брандмауэра\n✓ Ярлыки созданы";
+          btn.disabled = false;
+          btn.classList.remove("is-loading");
+          return;
+        }
+
+        ipcSend({
+          action: "start_install",
+          role: selectedRole,
+          install_dir: installDir,
+          firewall: document.getElementById("opt-firewall").checked,
+          autostart: document.getElementById("opt-autostart").checked,
+          shortcuts: document.getElementById("opt-shortcuts").checked,
+          launch_after: document.getElementById("opt-launch").checked,
+          student_config: studentCfg,
+        });
+      });
+
+      window.__cmInstallerEvent = function (ev) {
+        if (ev.type === "init") {
+          if (ev.version) document.getElementById("setup-version").textContent = `Setup · v${ev.version}`;
+          if (ev.default_dir) document.getElementById("install-dir").value = ev.default_dir;
+        } else if (ev.type === "dir_picked") {
+          if (ev.path) document.getElementById("install-dir").value = ev.path;
+        } else if (ev.type === "progress") {
+          document.getElementById("progress-wrap").classList.remove("hidden");
+          if (ev.step) document.getElementById("progress-step").textContent = ev.step;
+          if (typeof ev.percent === "number") {
+            document.getElementById("progress-pct").textContent = `${ev.percent}%`;
+            document.getElementById("progress-fill").style.width = `${ev.percent}%`;
+          }
+          if (ev.log) {
+            const box = document.getElementById("install-log");
+            box.textContent += (box.textContent ? "\n" : "") + ev.log;
+            box.scrollTop = box.scrollHeight;
+          }
+        } else if (ev.type === "done") {
+          const btn = document.getElementById("btn-install");
+          btn.disabled = false;
+          btn.classList.remove("is-loading");
+          document.getElementById("progress-step").textContent = "Установка успешно завершена!";
+          document.getElementById("progress-pct").textContent = "100%";
+          document.getElementById("progress-fill").style.width = "100%";
+          U.toast("Готово!", "Classroom Manager установлен и готов к работе.", "success", 5000);
+        } else if (ev.type === "error") {
+          const btn = document.getElementById("btn-install");
+          btn.disabled = false;
+          btn.classList.remove("is-loading");
+          showErr(ev.message || "Ошибка установки");
+          U.toast("Ошибка", ev.message || "Не удалось завершить установку", "error", 5500);
+        } else if (ev.type === "diagnostics") {
+          const out = document.getElementById("diag-output");
+          out.classList.remove("hidden");
+          out.textContent = ev.text || "";
+        }
+      };
+
+      if (isPreview) {
+        selectedRole = "both";
+        updateRoleUI();
+        document.getElementById("install-dir").value = "C:\\Users\\Teacher\\AppData\\Local\\Programs\\ClassroomManager";
+        document.getElementById("st-room").value = "LAB-VR-01";
+        document.getElementById("st-psk").value = "CR9X-K4M2-7QPL";
+        document.getElementById("st-name").value = "VR1";
+        document.getElementById("progress-wrap").classList.remove("hidden");
+        document.getElementById("progress-step").textContent = "Настройка правил Брандмауэра Windows...";
+        document.getElementById("progress-pct").textContent = "78%";
+        document.getElementById("progress-fill").style.width = "78%";
+        document.getElementById("install-log").textContent =
+          "✓ Проверены параметры установки\n" +
+          "✓ Остановлены предыдущие процессы\n" +
+          "✓ Записан ClassroomTeacher.exe (6.8 МБ)\n" +
+          "✓ Записан ClassroomStudent.exe (5.9 МБ)\n" +
+          "✓ Создан конфиг ученика (scrypt + LAB-VR-01)\n" +
+          "• Открытие портов TCP 45455 / UDP 45454...";
+      } else {
+        ipcSend({ action: "ready" });
+      }
+    })();
+  </script>
+</body>
+</html>
