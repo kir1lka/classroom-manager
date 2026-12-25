@@ -188,7 +188,27 @@ async fn full_tls_e2e_multi_teacher_commands_files_demo_and_mcp() {
     assert!(t1.set_screen_mode(&cid1, ScreenMode::Live, 30.0, 1280, 75, 1, true).await);
     assert!(t1.set_screen_mode(&cid1, ScreenMode::Off, 0.0, 480, 72, 1, false).await);
 
-    // 11. MCP Server HTTP JSON-RPC (401 + initialize + tools/list + tools/call)
+    // 11. Legacy known_students without inner client_id falls back to map key
+    {
+        let mut c = t1.config.write().await;
+        c.known_students.insert(
+            "LEGACY-PC-99".to_string(),
+            cm_core::config::KnownStudent {
+                client_id: String::new(),
+                hostname: "LEGACY".to_string(),
+                display_name: "ПК-99".to_string(),
+                username: "User".to_string(),
+                ip: "192.168.0.99".to_string(),
+                os_info: "Windows 11".to_string(),
+                classroom_id: "LAB-E2E".to_string(),
+                app_version: "3.5.5".to_string(),
+            },
+        );
+    }
+    let snaps_all = t1.list_snapshots(None).await;
+    assert!(snaps_all.iter().any(|s| !s.online && s.client_id == "LEGACY-PC-99" && s.label == "ПК-99"));
+
+    // 12. MCP Server HTTP JSON-RPC (401 + initialize + tools/list + tools/call)
     let mcp = ClassroomMCPServer::new(t1.clone(), 0, "tok_secret_123".to_string(), |_| {});
     let mcp_port = mcp.start().await.unwrap();
     let mcp_url = format!("http://127.0.0.1:{mcp_port}/mcp");

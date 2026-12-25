@@ -189,7 +189,7 @@
         <div class="brand-orb">CM</div>
         <div>
           <div class="brand-title">Classroom Manager</div>
-          <div class="brand-sub" id="setup-version">Setup · v4.0.0</div>
+          <div class="brand-sub" id="setup-version">Установщик v4.0.1</div>
         </div>
       </div>
 
@@ -224,7 +224,7 @@
             <h1>Мастер установки</h1>
             <p>Выберите роль компьютера — всё необходимое настроится за один клик</p>
           </div>
-          <span class="badge badge-accent">Rust · v4.0.0</span>
+          <span class="badge badge-accent">Rust v4.0.1</span>
         </div>
 
         <div class="role-grid" id="role-grid">
@@ -296,7 +296,7 @@
           <div style="display:flex;align-items:center;gap:12px;">
             <button id="btn-install" class="btn btn-primary btn-lg" type="button" style="flex:1;">
               <span data-ic="download"></span>
-              <span>Установить Classroom Manager v4.0.0</span>
+              <span>Установить Classroom Manager v4.0.1</span>
             </button>
           </div>
 
@@ -543,7 +543,7 @@
 
       window.__cmInstallerEvent = function (ev) {
         if (ev.type === "init") {
-          if (ev.version) document.getElementById("setup-version").textContent = `Setup · v${ev.version}`;
+          if (ev.version) document.getElementById("setup-version").textContent = `Установщик v${ev.version}`;
           if (ev.default_dir) document.getElementById("install-dir").value = ev.default_dir;
         } else if (ev.type === "dir_picked") {
           if (ev.path) document.getElementById("install-dir").value = ev.path;
@@ -597,7 +597,7 @@
           "✓ Записан ClassroomTeacher.exe (6.8 МБ)\n" +
           "✓ Записан ClassroomStudent.exe (5.9 МБ)\n" +
           "✓ Создан конфиг ученика (scrypt + LAB-VR-01)\n" +
-          "• Открытие портов TCP 45455 / UDP 45454...";
+          "Открытие портов TCP 45455 / UDP 45454...";
       } else {
         ipcSend({ action: "ready" });
       }

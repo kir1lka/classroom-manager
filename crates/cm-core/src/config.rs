@@ -112,7 +112,10 @@ fn default_quality() -> u8 {
     88
 }
 fn default_demo_fps() -> f64 {
-    15.0
+    30.0
+}
+fn default_sidebar_width() -> u32 {
+    276
 }
 fn default_demo_monitor() -> i32 {
     1
@@ -214,6 +217,10 @@ pub struct TeacherConfig {
     pub grid_sort_mode: String,
     #[serde(default = "default_card_width")]
     pub grid_card_width: u32,
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: u32,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
     pub grid_custom_order: HashMap<String, Vec<String>>,
     pub known_students: HashMap<String, KnownStudent>,
     pub student_preferred_monitors: HashMap<String, i32>,
@@ -281,6 +288,8 @@ impl Default for TeacherConfig {
             theme: default_theme(),
             grid_sort_mode: default_sort_mode(),
             grid_card_width: default_card_width(),
+            sidebar_width: default_sidebar_width(),
+            sidebar_collapsed: false,
             grid_custom_order: HashMap::new(),
             known_students: HashMap::new(),
             student_preferred_monitors: HashMap::new(),

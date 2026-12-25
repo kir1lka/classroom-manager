@@ -73,6 +73,7 @@ pub struct StudentSession {
     pub monitors: Vec<MonitorInfo>,
     pub runtime: Mutex<SessionRuntime>,
     pub writer: Arc<AsyncMutex<tokio::io::WriteHalf<tokio_rustls::server::TlsStream<TcpStream>>>>,
+    pub demo_sending: AtomicBool,
     pub pending_requests: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     pub pending_transfers: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     pub shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
@@ -145,7 +146,7 @@ impl Default for DemoState {
             fullscreen: true,
             title: "Демонстрация экрана учителя".to_string(),
             monitor: 1,
-            fps: 15.0,
+            fps: 30.0,
             width: 1920,
             quality: 88,
             target_ids: None,
@@ -513,6 +514,7 @@ impl TeacherServer {
                 screen_mode: if thumb_fps > 0.0 { ScreenMode::Thumb } else { ScreenMode::Off },
             }),
             writer: writer.clone(),
+            demo_sending: AtomicBool::new(false),
             pending_requests: Mutex::new(HashMap::new()),
             pending_transfers: Mutex::new(HashMap::new()),
             shutdown_tx: Mutex::new(Some(shutdown_tx)),
@@ -703,8 +705,13 @@ impl TeacherServer {
                     continue;
                 }
             }
+            let eff_id = if ks.client_id.trim().is_empty() {
+                id.clone()
+            } else {
+                ks.client_id.clone()
+            };
             all.push(StudentSnapshot {
-                client_id: ks.client_id.clone(),
+                client_id: eff_id,
                 hostname: ks.hostname.clone(),
                 display_name: ks.display_name.clone(),
                 label: if !ks.display_name.trim().is_empty() {
@@ -1199,10 +1206,52 @@ impl TeacherServer {
         ));
 
         let me = self.clone();
+        let (frame_tx, mut frame_rx) =
+            tokio::sync::watch::channel::<Option<(u64, Arc<Vec<u8>>)>>(None);
+        let demo_alive = Arc::new(AtomicBool::new(true));
+        let cap_alive = demo_alive.clone();
+        let cap_srv_running = self.running.clone();
+        let cap_demo_arc = self.demo.clone();
+        let _cap_thread = std::thread::Builder::new()
+            .name("cm-demo-capture".to_string())
+            .spawn(move || {
+                let mut seq = 0u64;
+                let interval = Duration::from_secs_f64((1.0 / eff_fps).max(0.005));
+                while cap_srv_running.load(Ordering::SeqCst) && cap_alive.load(Ordering::Relaxed) {
+                    let t0 = Instant::now();
+                    let (_ow, _oh, jpeg) = capture_screen_jpeg(eff_w, eff_q, eff_mon, false);
+                    seq = seq.wrapping_add(1);
+                    let _ = frame_tx.send(Some((seq, Arc::new(jpeg))));
+                    while cap_srv_running.load(Ordering::SeqCst)
+                        && cap_alive.load(Ordering::Relaxed)
+                        && t0.elapsed() < interval
+                    {
+                        let rem = interval.saturating_sub(t0.elapsed());
+                        std::thread::sleep(rem.min(Duration::from_millis(6)));
+                    }
+                }
+                let _ = cap_demo_arc;
+            });
+
         let jh = tokio::spawn(async move {
-            let interval = Duration::from_secs_f64((1.0 / eff_fps).max(0.005));
-            let fast = eff_fps >= 24.0;
+            struct DemoGuard(Arc<AtomicBool>);
+            impl Drop for DemoGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            struct SendFlagGuard(Arc<StudentSession>);
+            impl Drop for SendFlagGuard {
+                fn drop(&mut self) {
+                    self.0.demo_sending.store(false, Ordering::Release);
+                }
+            }
+            let _guard = DemoGuard(demo_alive);
+
             while me.running.load(Ordering::SeqCst) {
+                if frame_rx.changed().await.is_err() {
+                    break;
+                }
                 let (active, targets) = {
                     let d = me.demo.lock().await;
                     (d.active, d.target_ids.clone())
@@ -1210,7 +1259,9 @@ impl TeacherServer {
                 if !active {
                     break;
                 }
-                let t0 = Instant::now();
+                let Some((_seq, arc_jpg)) = frame_rx.borrow_and_update().clone() else {
+                    continue;
+                };
                 let sessions: Vec<Arc<StudentSession>> = {
                     let g = me.clients.read().await;
                     g.iter()
@@ -1218,26 +1269,23 @@ impl TeacherServer {
                         .map(|(_, s)| s.clone())
                         .collect()
                 };
-                if !sessions.is_empty() {
-                    if let Ok((_ow, _oh, jpeg)) = tokio::task::spawn_blocking(move || {
-                        capture_screen_jpeg(eff_w, eff_q, eff_mon, fast)
-                    })
-                    .await
+                // Independent per-student non-blocking push so 1 slow Wi-Fi client never stalls fast PCs
+                for s in sessions {
+                    if s.demo_sending
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                        .is_err()
                     {
-                        let arc_jpg = Arc::new(jpeg);
-                        let pushes = sessions.into_iter().map(|s| {
-                            let j = arc_jpg.clone();
-                            async move {
-                                let mut w = s.writer.lock().await;
-                                let _ = send_raw(&mut *w, MessageType::DemoFrame, &j).await;
-                            }
-                        });
-                        let _ = join_all(pushes).await;
+                        continue;
                     }
-                }
-                let elapsed = t0.elapsed();
-                if elapsed < interval {
-                    tokio::time::sleep(interval - elapsed).await;
+                    let j = arc_jpg.clone();
+                    tokio::spawn(async move {
+                        let _fg = SendFlagGuard(s.clone());
+                        let _ = tokio::time::timeout(Duration::from_millis(400), async {
+                            let mut w = s.writer.lock().await;
+                            let _ = send_raw(&mut *w, MessageType::DemoFrame, &j).await;
+                        })
+                        .await;
+                    });
                 }
             }
         });

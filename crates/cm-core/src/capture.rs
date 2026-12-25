@@ -1,8 +1,10 @@
 //! High-speed Win32 GDI multi-monitor screen capture and JPEG encoding (up to 60 FPS).
-//! Uses a reusable thread-local memory DC + top-down 32-bit DIB section for minimal overhead.
+//! Includes live hardware mouse cursor compositing, zero-stall `SRCCOPY`, zero-copy DIB scaling,
+//! 2x2 integer box filtering for 4K->1080p, LUT fixed-point bilinear downscaling, and 4:4:4 clarity.
 
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MonitorInfo {
@@ -13,6 +15,11 @@ pub struct MonitorInfo {
     pub width: i32,
     pub height: i32,
     pub primary: bool,
+}
+
+thread_local! {
+    static TL_RGB: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static TL_JPEG: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 #[cfg(windows)]
@@ -28,11 +35,11 @@ mod imp {
         HMONITOR, MONITORINFOEXW, SRCCOPY,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        DrawIconEx, GetCursorInfo, GetIconInfo, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING,
+        DI_NORMAL, ICONINFO, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
     };
 
-    const CAPTUREBLT: u32 = 0x4000_0000;
     const MONITORINFOF_PRIMARY: u32 = 0x0000_0001;
 
     struct CachedDib {
@@ -60,8 +67,7 @@ mod imp {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: size_of::<BITMAPINFOHEADER>() as u32,
                         biWidth: width,
-                        // Negative height => top-down DIB (no vertical flip needed)
-                        biHeight: -height,
+                        biHeight: -height, // top-down DIB
                         biPlanes: 1,
                         biBitCount: 32,
                         biCompression: BI_RGB,
@@ -120,6 +126,51 @@ mod imp {
         static TL_DIB: RefCell<Option<CachedDib>> = const { RefCell::new(None) };
     }
 
+    unsafe fn draw_cursor_on_dc(
+        mem_dc: HDC,
+        mon_left: i32,
+        mon_top: i32,
+        mon_w: i32,
+        mon_h: i32,
+    ) {
+        let mut ci: CURSORINFO = std::mem::zeroed();
+        ci.cbSize = size_of::<CURSORINFO>() as u32;
+        if GetCursorInfo(&mut ci) == 0
+            || (ci.flags & CURSOR_SHOWING) == 0
+            || ci.hCursor.is_null()
+        {
+            return;
+        }
+        let mut hotspot_x = 0i32;
+        let mut hotspot_y = 0i32;
+        let mut ii: ICONINFO = std::mem::zeroed();
+        if GetIconInfo(ci.hCursor, &mut ii) != 0 {
+            hotspot_x = ii.xHotspot as i32;
+            hotspot_y = ii.yHotspot as i32;
+            if !ii.hbmMask.is_null() {
+                DeleteObject(ii.hbmMask as HGDIOBJ);
+            }
+            if !ii.hbmColor.is_null() {
+                DeleteObject(ii.hbmColor as HGDIOBJ);
+            }
+        }
+        let cx = ci.ptScreenPos.x - mon_left - hotspot_x;
+        let cy = ci.ptScreenPos.y - mon_top - hotspot_y;
+        if cx > -64 && cy > -64 && cx < mon_w + 64 && cy < mon_h + 64 {
+            let _ = DrawIconEx(
+                mem_dc,
+                cx,
+                cy,
+                ci.hCursor,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                DI_NORMAL,
+            );
+        }
+    }
+
     unsafe extern "system" fn monitor_enum_proc(
         hmon: HMONITOR,
         _hdc: HDC,
@@ -135,7 +186,7 @@ mod imp {
             let h = r.bottom - r.top;
             let primary = (mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
             list.push(MonitorInfo {
-                index: 0, // assigned after sorting
+                index: 0,
                 name: String::new(),
                 left: r.left,
                 top: r.top,
@@ -157,7 +208,6 @@ mod imp {
                 &mut list as *mut Vec<MonitorInfo> as LPARAM,
             );
         }
-        // Keep primary monitor first so monitor 1 is predictable across restarts
         list.sort_by_key(|m| (!m.primary, m.left, m.top));
         for (i, m) in list.iter_mut().enumerate() {
             let idx = (i + 1) as i32;
@@ -198,8 +248,16 @@ mod imp {
         (m.left, m.top, m.width, m.height)
     }
 
-    /// Capture raw BGRX pixels of the given monitor (`left, top, width, height`).
-    pub fn grab_bgrx(left: i32, top: i32, width: i32, height: i32) -> Option<Vec<u8>> {
+    /// Capture raw BGRX pixels in-place inside the reusable DIB section (zero 33MB copy)
+    /// and composite the live hardware mouse cursor onto the captured desktop frame.
+    pub fn with_captured_bgrx<R>(
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        draw_cursor: bool,
+        f: impl FnOnce(&[u8]) -> R,
+    ) -> Option<R> {
         if width <= 0 || height <= 0 {
             return None;
         }
@@ -218,6 +276,7 @@ mod imp {
                 if screen_dc.is_null() {
                     return None;
                 }
+                // Use pure SRCCOPY without CAPTUREBLT to avoid 25-40 ms DWM stalls on 4K displays
                 let res = BitBlt(
                     dib.mem_dc,
                     0,
@@ -227,14 +286,11 @@ mod imp {
                     screen_dc,
                     left,
                     top,
-                    SRCCOPY | CAPTUREBLT,
+                    SRCCOPY,
                 );
-                // Fallback without CAPTUREBLT if desktop rejects layered bitblt
-                let res = if res == 0 {
-                    BitBlt(dib.mem_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY)
-                } else {
-                    res
-                };
+                if res != 0 && draw_cursor {
+                    draw_cursor_on_dc(dib.mem_dc, left, top, width, height);
+                }
                 ReleaseDC(std::ptr::null_mut(), screen_dc);
                 res != 0
             };
@@ -244,7 +300,7 @@ mod imp {
             }
             let byte_len = (width as usize) * (height as usize) * 4;
             let src = unsafe { std::slice::from_raw_parts(dib.bits, byte_len) };
-            Some(src.to_vec())
+            Some(f(src))
         })
     }
 }
@@ -266,104 +322,134 @@ mod imp {
     pub fn get_monitor_rect(_monitor_index: i32) -> (i32, i32, i32, i32) {
         (0, 0, 1920, 1080)
     }
-    pub fn grab_bgrx(_l: i32, _t: i32, _w: i32, _h: i32) -> Option<Vec<u8>> {
+    pub fn with_captured_bgrx<R>(
+        _l: i32,
+        _t: i32,
+        _w: i32,
+        _h: i32,
+        _draw_cursor: bool,
+        _f: impl FnOnce(&[u8]) -> R,
+    ) -> Option<R> {
         None
     }
 }
 
 pub use imp::{get_monitor_rect, list_monitors};
 
-/// Resize BGRX buffer into tightly packed RGB using fast nearest/bilinear sampling.
-fn bgrx_to_rgb_scaled(
+/// High-speed anti-aliased BGRX -> RGB scaler into reusable `dst`.
+/// - 1:1 native: direct byte copy
+/// - 2:1 exact (e.g. 3840x2160 -> 1920x1080): SIMD-friendly 2x2 integer box filter
+/// - Arbitrary ratio: precomputed horizontal LUT 8-bit fixed-point bilinear filter
+fn bgrx_to_rgb_into(
     src: &[u8],
     src_w: usize,
     src_h: usize,
     dst_w: usize,
     dst_h: usize,
-    fast_mode: bool,
-) -> Vec<u8> {
-    let mut rgb = vec![0u8; dst_w * dst_h * 3];
+    dst: &mut Vec<u8>,
+) {
+    let needed = dst_w * dst_h * 3;
+    if dst.len() != needed {
+        dst.resize(needed, 0);
+    }
+
     if src_w == dst_w && src_h == dst_h {
-        for (i, chunk) in src.chunks_exact(4).enumerate() {
-            let o = i * 3;
-            rgb[o] = chunk[2];
-            rgb[o + 1] = chunk[1];
-            rgb[o + 2] = chunk[0];
+        let mut di = 0usize;
+        for chunk in src.chunks_exact(4) {
+            dst[di] = chunk[2];
+            dst[di + 1] = chunk[1];
+            dst[di + 2] = chunk[0];
+            di += 3;
         }
-        return rgb;
+        return;
     }
 
-    if fast_mode {
-        // Ultra-fast nearest-neighbor for 60 FPS streaming
-        let x_ratio = (src_w as f32) / (dst_w as f32);
-        let y_ratio = (src_h as f32) / (dst_h as f32);
+    if src_w == dst_w * 2 && src_h == dst_h * 2 {
+        let row_stride = src_w * 4;
         for dy in 0..dst_h {
-            let sy = ((dy as f32) * y_ratio) as usize;
-            let sy = sy.min(src_h - 1);
-            let row_off = sy * src_w * 4;
-            let out_row = dy * dst_w * 3;
+            let r0 = &src[(dy * 2) * row_stride..(dy * 2 + 1) * row_stride];
+            let r1 = &src[(dy * 2 + 1) * row_stride..(dy * 2 + 2) * row_stride];
+            let out_row = &mut dst[dy * dst_w * 3..(dy + 1) * dst_w * 3];
             for dx in 0..dst_w {
-                let sx = ((dx as f32) * x_ratio) as usize;
-                let sx = sx.min(src_w - 1);
-                let si = row_off + sx * 4;
-                let di = out_row + dx * 3;
-                rgb[di] = src[si + 2];
-                rgb[di + 1] = src[si + 1];
-                rgb[di + 2] = src[si];
+                let s0 = dx * 8;
+                let s1 = s0 + 4;
+                let di = dx * 3;
+                let r = (r0[s0 + 2] as u16 + r0[s1 + 2] as u16 + r1[s0 + 2] as u16 + r1[s1 + 2] as u16 + 2) >> 2;
+                let g = (r0[s0 + 1] as u16 + r0[s1 + 1] as u16 + r1[s0 + 1] as u16 + r1[s1 + 1] as u16 + 2) >> 2;
+                let b = (r0[s0] as u16 + r0[s1] as u16 + r1[s0] as u16 + r1[s1] as u16 + 2) >> 2;
+                out_row[di] = r as u8;
+                out_row[di + 1] = g as u8;
+                out_row[di + 2] = b as u8;
             }
         }
-    } else {
-        // Crisp 2x2 bilinear filtering for sharp text on HD/thumbnails
-        let x_scale = (src_w.saturating_sub(1) as f32) / (dst_w.saturating_sub(1).max(1) as f32);
-        let y_scale = (src_h.saturating_sub(1) as f32) / (dst_h.saturating_sub(1).max(1) as f32);
-        for dy in 0..dst_h {
-            let fy = (dy as f32) * y_scale;
-            let y0 = (fy.floor() as usize).min(src_h - 1);
-            let y1 = (y0 + 1).min(src_h - 1);
-            let wy = fy - (y0 as f32);
-            let inv_wy = 1.0 - wy;
-            let out_row = dy * dst_w * 3;
-            for dx in 0..dst_w {
-                let fx = (dx as f32) * x_scale;
-                let x0 = (fx.floor() as usize).min(src_w - 1);
-                let x1 = (x0 + 1).min(src_w - 1);
-                let wx = fx - (x0 as f32);
-                let inv_wx = 1.0 - wx;
+        return;
+    }
 
-                let i00 = (y0 * src_w + x0) * 4;
-                let i10 = (y0 * src_w + x1) * 4;
-                let i01 = (y1 * src_w + x0) * 4;
-                let i11 = (y1 * src_w + x1) * 4;
+    // Precompute horizontal fixed-point LUT (0..=256)
+    let x_scale = (src_w.saturating_sub(1) as f32) / (dst_w.saturating_sub(1).max(1) as f32);
+    let y_scale = (src_h.saturating_sub(1) as f32) / (dst_h.saturating_sub(1).max(1) as f32);
+    let mut x0_lut = Vec::with_capacity(dst_w);
+    let mut x1_lut = Vec::with_capacity(dst_w);
+    let mut wx_lut = Vec::with_capacity(dst_w);
+    for dx in 0..dst_w {
+        let fx = (dx as f32) * x_scale;
+        let x0 = (fx as usize).min(src_w - 1);
+        let x1 = (x0 + 1).min(src_w - 1);
+        let wx = ((fx - x0 as f32) * 256.0).round() as u32;
+        x0_lut.push(x0 * 4);
+        x1_lut.push(x1 * 4);
+        wx_lut.push(wx.min(256));
+    }
 
-                let w00 = inv_wx * inv_wy;
-                let w10 = wx * inv_wy;
-                let w01 = inv_wx * wy;
-                let w11 = wx * wy;
+    let row_stride = src_w * 4;
+    for dy in 0..dst_h {
+        let fy = (dy as f32) * y_scale;
+        let y0 = (fy as usize).min(src_h - 1);
+        let y1 = (y0 + 1).min(src_h - 1);
+        let wy = (((fy - y0 as f32) * 256.0).round() as u32).min(256);
+        let inv_wy = 256 - wy;
+        let r0 = &src[y0 * row_stride..(y0 + 1) * row_stride];
+        let r1 = &src[y1 * row_stride..(y1 + 1) * row_stride];
+        let out_row = &mut dst[dy * dst_w * 3..(dy + 1) * dst_w * 3];
 
-                let di = out_row + dx * 3;
-                rgb[di] = (src[i00 + 2] as f32 * w00
-                    + src[i10 + 2] as f32 * w10
-                    + src[i01 + 2] as f32 * w01
-                    + src[i11 + 2] as f32 * w11) as u8;
-                rgb[di + 1] = (src[i00 + 1] as f32 * w00
-                    + src[i10 + 1] as f32 * w10
-                    + src[i01 + 1] as f32 * w01
-                    + src[i11 + 1] as f32 * w11) as u8;
-                rgb[di + 2] = (src[i00] as f32 * w00
-                    + src[i10] as f32 * w10
-                    + src[i01] as f32 * w01
-                    + src[i11] as f32 * w11) as u8;
-            }
+        for dx in 0..dst_w {
+            let s0 = x0_lut[dx];
+            let s1 = x1_lut[dx];
+            let wx = wx_lut[dx];
+            let inv_wx = 256 - wx;
+
+            let w00 = inv_wx * inv_wy;
+            let w10 = wx * inv_wy;
+            let w01 = inv_wx * wy;
+            let w11 = wx * wy;
+
+            let di = dx * 3;
+            out_row[di] = ((r0[s0 + 2] as u32 * w00
+                + r0[s1 + 2] as u32 * w10
+                + r1[s0 + 2] as u32 * w01
+                + r1[s1 + 2] as u32 * w11
+                + 32768)
+                >> 16) as u8;
+            out_row[di + 1] = ((r0[s0 + 1] as u32 * w00
+                + r0[s1 + 1] as u32 * w10
+                + r1[s0 + 1] as u32 * w01
+                + r1[s1 + 1] as u32 * w11
+                + 32768)
+                >> 16) as u8;
+            out_row[di + 2] = ((r0[s0] as u32 * w00
+                + r0[s1] as u32 * w10
+                + r1[s0] as u32 * w01
+                + r1[s1] as u32 * w11
+                + 32768)
+                >> 16) as u8;
         }
     }
-    rgb
 }
 
 fn encode_placeholder_jpeg(target_width: u32, quality: u8) -> (u16, u16, Vec<u8>) {
     let w = target_width.clamp(320, 640) as usize;
     let h = ((w * 9) / 16).max(180);
     let mut rgb = vec![14u8; w * h * 3];
-    // Draw a subtle glass border frame and center accent bar
     for x in 0..w {
         for &y in &[2, 3, h - 4, h - 3] {
             let i = (y * w + x) * 3;
@@ -392,54 +478,71 @@ fn encode_placeholder_jpeg(target_width: u32, quality: u8) -> (u16, u16, Vec<u8>
         }
     }
     let mut out = Vec::with_capacity(8192);
-    let mut encoder = Encoder::new(&mut out, quality.clamp(40, 95));
+    let mut encoder = Encoder::new(&mut out, quality.clamp(40, 96));
     encoder.set_sampling_factor(SamplingFactor::R_4_2_0);
     let _ = encoder.encode(&rgb, w as u16, h as u16, ColorType::Rgb);
     (w as u16, h as u16, out)
 }
 
-/// Capture selected monitor and encode to JPEG.
+/// Capture selected monitor with live hardware cursor composited and encode to crisp JPEG.
 /// Returns `(orig_width, orig_height, jpeg_bytes)`.
 /// `target_width == 0` preserves native 1:1 resolution.
 pub fn capture_screen_jpeg(
     target_width: u32,
     quality: u8,
     monitor_index: i32,
-    fast_mode: bool,
+    _fast_mode: bool,
 ) -> (u16, u16, Vec<u8>) {
     let (left, top, orig_w, orig_h) = get_monitor_rect(monitor_index);
-    let Some(bgrx) = imp::grab_bgrx(left, top, orig_w, orig_h) else {
-        return encode_placeholder_jpeg(if target_width == 0 { 480 } else { target_width }, quality);
-    };
-
-    let src_w = orig_w as usize;
-    let src_h = orig_h as usize;
-    let (dst_w, dst_h) = if target_width > 0 && (target_width as usize) < src_w {
-        let dw = target_width as usize;
-        let dh = ((src_h as f64) * (dw as f64) / (src_w as f64)).round().max(1.0) as usize;
-        (dw, dh)
-    } else {
-        (src_w, src_h)
-    };
-
-    let rgb = bgrx_to_rgb_scaled(&bgrx, src_w, src_h, dst_w, dst_h, fast_mode);
     let q = quality.clamp(35, 96);
-    let mut out = Vec::with_capacity((dst_w * dst_h) / 10);
-    let mut encoder = Encoder::new(&mut out, q);
-    if !fast_mode && q >= 80 {
-        encoder.set_sampling_factor(SamplingFactor::R_4_4_4);
-    } else {
-        encoder.set_sampling_factor(SamplingFactor::R_4_2_0);
+
+    let result = imp::with_captured_bgrx(left, top, orig_w, orig_h, true, |bgrx| {
+        let src_w = orig_w as usize;
+        let src_h = orig_h as usize;
+        let (dst_w, dst_h) = if target_width > 0 && (target_width as usize) < src_w {
+            let dw = target_width as usize;
+            let dh = ((src_h as f64) * (dw as f64) / (src_w as f64))
+                .round()
+                .max(1.0) as usize;
+            (dw, dh)
+        } else {
+            (src_w, src_h)
+        };
+
+        TL_RGB.with(|rgb_cell| {
+            let mut rgb = rgb_cell.borrow_mut();
+            bgrx_to_rgb_into(bgrx, src_w, src_h, dst_w, dst_h, &mut rgb);
+
+            TL_JPEG.with(|jpg_cell| {
+                let mut out = jpg_cell.borrow_mut();
+                out.clear();
+                let mut encoder = Encoder::new(&mut *out, q);
+                let factor = if q >= 85 {
+                    SamplingFactor::R_4_4_4
+                } else if q >= 76 {
+                    SamplingFactor::R_4_2_2
+                } else {
+                    SamplingFactor::R_4_2_0
+                };
+                encoder.set_sampling_factor(factor);
+                if encoder
+                    .encode(&rgb, dst_w as u16, dst_h as u16, ColorType::Rgb)
+                    .is_ok()
+                {
+                    Some(out.clone())
+                } else {
+                    None
+                }
+            })
+        })
+    });
+
+    match result.flatten() {
+        Some(jpeg) => (
+            orig_w.clamp(1, u16::MAX as i32) as u16,
+            orig_h.clamp(1, u16::MAX as i32) as u16,
+            jpeg,
+        ),
+        None => encode_placeholder_jpeg(if target_width == 0 { 480 } else { target_width }, q),
     }
-    if encoder
-        .encode(&rgb, dst_w as u16, dst_h as u16, ColorType::Rgb)
-        .is_err()
-    {
-        return encode_placeholder_jpeg(if target_width == 0 { 480 } else { target_width }, q);
-    }
-    (
-        orig_w.clamp(1, u16::MAX as i32) as u16,
-        orig_h.clamp(1, u16::MAX as i32) as u16,
-        out,
-    )
 }

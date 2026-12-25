@@ -206,3 +206,30 @@ fn updater_version_compare_and_atomic_replace_mock_http() {
 
     let _ = srv.join();
 }
+
+#[test]
+fn capture_screen_and_sidebar_config_persistence() {
+    use cm_core::capture::capture_screen_jpeg;
+    use cm_core::config::SavedCommand;
+
+    for w in [0u32, 1920, 480] {
+        let (ow, oh, jpg) = capture_screen_jpeg(w, 86, 1, false);
+        assert!(ow > 0 && oh > 0);
+        assert!(jpg.len() > 2 && jpg[0] == 0xFF && jpg[1] == 0xD8, "Invalid JPEG for width={w}");
+    }
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("teacher_v401.json");
+    let mut cfg = TeacherConfig::default();
+    cfg.sidebar_width = 312;
+    cfg.sidebar_collapsed = true;
+    cfg.saved_commands = vec![
+        SavedCommand { name: "ВКЛ РОСКОМНАДЗОР".into(), script: "Write-Output ok".into() },
+    ];
+    save_config(&path, &cfg).unwrap();
+    let loaded: TeacherConfig = load_config(&path);
+    assert_eq!(loaded.sidebar_width, 312);
+    assert!(loaded.sidebar_collapsed);
+    assert_eq!(loaded.saved_commands.len(), 1);
+    assert_eq!(loaded.saved_commands[0].name, "ВКЛ РОСКОМНАДЗОР");
+}

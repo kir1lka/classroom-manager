@@ -4,7 +4,9 @@ mod ops;
 
 use cm_core::config::get_app_data_dir;
 use cm_core::version::APP_VERSION;
-use cm_core::win_dpi::enable_per_monitor_dpi_v2;
+use cm_core::win_dpi::{apply_exe_icon_to_hwnd, enable_per_monitor_dpi_v2};
+#[cfg(windows)]
+use tao::platform::windows::WindowExtWindows;
 use ops::{default_install_dir, open_external_url, perform_install, run_diagnostics, InstallOptions};
 use serde_json::{json, Value};
 use tao::dpi::LogicalSize;
@@ -41,6 +43,9 @@ fn main() {
         .with_min_inner_size(LogicalSize::new(880.0, 620.0))
         .build(&event_loop)
         .expect("Failed to create installer window");
+
+    #[cfg(windows)]
+    apply_exe_icon_to_hwnd(window.hwnd() as isize);
 
     let web_data = get_app_data_dir("installer").join("webview2");
     let mut web_ctx = WebContext::new(Some(web_data));

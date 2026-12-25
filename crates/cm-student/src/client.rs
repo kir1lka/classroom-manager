@@ -388,38 +388,59 @@ impl StudentClient {
         let st_running = self.running.clone();
         let st_state = stream_state.clone();
         let st_notify = stream_notify.clone();
+        let (frame_tx, mut frame_rx) =
+            tokio::sync::watch::channel::<Option<(u16, u16, ScreenMode, Arc<Vec<u8>>)>>(None);
+        let cap_running = self.running.clone();
+        let cap_alive = Arc::new(AtomicBool::new(true));
+        let cap_alive_thread = cap_alive.clone();
+        let cap_state = stream_state.clone();
+        let _cap_thread = std::thread::Builder::new()
+            .name("cm-student-capture".to_string())
+            .spawn(move || {
+                while cap_running.load(Ordering::SeqCst) && cap_alive_thread.load(Ordering::Relaxed)
+                {
+                    let (mode, fps, width, quality, monitor, fast) = {
+                        let g = cap_state.lock().unwrap();
+                        (g.mode, g.fps, g.width, g.quality, g.monitor, g.fast)
+                    };
+                    if mode == ScreenMode::Off {
+                        std::thread::sleep(Duration::from_millis(40));
+                        continue;
+                    }
+                    let t0 = Instant::now();
+                    let (ow, oh, jpeg) = capture_screen_jpeg(width, quality, monitor, fast);
+                    let _ = frame_tx.send(Some((ow, oh, mode, Arc::new(jpeg))));
+                    let interval =
+                        Duration::from_secs_f64((1.0 / fps.clamp(0.2, 60.0)).max(0.001));
+                    while cap_running.load(Ordering::SeqCst)
+                        && cap_alive_thread.load(Ordering::Relaxed)
+                        && t0.elapsed() < interval
+                    {
+                        let rem = interval.saturating_sub(t0.elapsed());
+                        std::thread::sleep(rem.min(Duration::from_millis(8)));
+                    }
+                }
+            });
         let stream_task = tokio::spawn(async move {
             while st_running.load(Ordering::SeqCst) {
-                let snap = {
-                    let g = st_state.lock().unwrap();
-                    (g.mode, g.fps, g.width, g.quality, g.monitor, g.fast)
-                };
-                if snap.0 == ScreenMode::Off {
-                    st_notify.notified().await;
-                    continue;
+                if frame_rx.changed().await.is_err() {
+                    break;
                 }
-                let t0 = Instant::now();
-                let (mode, fps, width, quality, monitor, fast) = snap;
-                let frame_res = tokio::task::spawn_blocking(move || {
-                    capture_screen_jpeg(width, quality, monitor, fast)
-                })
-                .await;
-                if let Ok((ow, oh, jpeg)) = frame_res {
+                let latest = frame_rx.borrow_and_update().clone();
+                if let Some((ow, oh, mode, jpeg)) = latest {
                     let payload = pack_screen_frame(ow, oh, mode, &jpeg);
                     let mut w = st_writer.lock().await;
-                    if send_raw(&mut *w, MessageType::ScreenFrame, &payload).await.is_err() {
+                    if send_raw(&mut *w, MessageType::ScreenFrame, &payload)
+                        .await
+                        .is_err()
+                    {
                         break;
                     }
                 }
-                let interval = Duration::from_secs_f64((1.0 / fps.clamp(0.2, 60.0)).max(0.001));
-                let elapsed = t0.elapsed();
-                if elapsed < interval {
-                    tokio::select! {
-                        _ = tokio::time::sleep(interval - elapsed) => {}
-                        _ = st_notify.notified() => {}
-                    }
-                }
             }
+            cap_alive.store(false, Ordering::SeqCst);
+            let _ = st_state;
+            let _ = st_notify;
         });
 
         let mut file_receiver = FileTransferReceiver::new();

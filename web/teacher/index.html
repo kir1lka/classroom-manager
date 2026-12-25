@@ -25,7 +25,7 @@
         </div>
         <div>
           <h1 id="auth-title">Classroom Manager</h1>
-          <p id="auth-subtitle" class="muted">Liquid Glass Edition · v4.0.0</p>
+          <p id="auth-subtitle" class="muted">Liquid Glass Edition, v4.0.1</p>
         </div>
       </div>
 
@@ -90,101 +90,107 @@
 
   <!-- MAIN APPLICATION SHELL -->
   <div id="app-shell" class="app-shell hidden">
-    <!-- FLOATING LEFT LIQUID GLASS SIDEBAR -->
-    <aside class="sidebar glass glass-sidebar">
+    <!-- FLOATING LEFT LIQUID GLASS SIDEBAR (COLLAPSIBLE & RESIZABLE) -->
+    <aside id="sidebar" class="sidebar glass glass-sidebar">
       <div class="sidebar-brand">
-        <div class="brand-orb">
+        <div class="brand-orb" title="Classroom Manager">
           <img src="/icon.png" alt="CM" onerror="this.style.display='none';this.parentElement.classList.add('fallback');" />
           <span class="brand-glyph">CM</span>
         </div>
-        <div class="brand-text">
+        <div class="brand-text sb-hide">
           <div class="brand-name">Classroom</div>
           <div class="brand-meta">
-            <span id="app-version-pill" class="ver-pill">v4.0.0</span>
+            <span id="app-version-pill" class="ver-pill">v4.0.1</span>
             <button id="update-pill" class="update-pill hidden" type="button" title="Доступно обновление">
               <span class="update-dot"></span>
               <span id="update-pill-text">Обновить</span>
             </button>
           </div>
         </div>
+        <button id="btn-sidebar-collapse" class="mini-icon-btn sb-collapse-btn" type="button" title="Свернуть боковую панель"></button>
       </div>
 
-      <!-- MULTI-ROOM SWITCHER -->
-      <div class="sidebar-block">
-        <div class="block-head">
-          <span class="section-label">Кабинеты</span>
-          <button id="btn-add-room" class="mini-icon-btn" type="button" title="Добавить кабинет"></button>
+      <div class="sidebar-body">
+        <!-- MULTI-ROOM SWITCHER -->
+        <div class="sidebar-block">
+          <div class="block-head sb-hide">
+            <span class="section-label">Кабинеты</span>
+            <button id="btn-add-room" class="mini-icon-btn" type="button" title="Добавить кабинет"></button>
+          </div>
+          <div id="room-pills" class="room-pills"></div>
         </div>
-        <div id="room-pills" class="room-pills"></div>
-      </div>
 
-      <!-- NAVIGATION -->
-      <nav class="sidebar-nav" aria-label="Разделы">
-        <button class="nav-item active" data-tab="screens" type="button">
-          <span class="nav-ic" data-icon="monitor"></span>
-          <span>Экраны класса</span>
-          <span id="nav-online-chip" class="nav-chip">0</span>
-        </button>
-        <button class="nav-item" data-tab="powershell" type="button">
-          <span class="nav-ic" data-icon="terminal"></span>
-          <span>Терминал PowerShell</span>
-        </button>
-        <button class="nav-item" data-tab="files" type="button">
-          <span class="nav-ic" data-icon="folder"></span>
-          <span>Раздача файлов</span>
-        </button>
-        <button class="nav-item" data-tab="mcp" type="button">
-          <span class="nav-ic" data-icon="cpu"></span>
-          <span>ИИ / MCP-сервер</span>
-          <span id="nav-mcp-dot" class="status-dot"></span>
-        </button>
-        <button class="nav-item" data-tab="logs" type="button">
-          <span class="nav-ic" data-icon="pulse"></span>
-          <span>Журнал и диагностика</span>
-        </button>
-      </nav>
+        <!-- NAVIGATION -->
+        <nav class="sidebar-nav" aria-label="Разделы">
+          <button class="nav-item active" data-tab="screens" type="button" title="Экраны класса">
+            <span class="nav-ic" data-icon="monitor"></span>
+            <span class="sb-hide nav-lbl">Экраны класса</span>
+            <span id="nav-online-chip" class="nav-chip">0</span>
+          </button>
+          <button class="nav-item" data-tab="powershell" type="button" title="Команды PowerShell">
+            <span class="nav-ic" data-icon="terminal"></span>
+            <span class="sb-hide nav-lbl">Команды PowerShell</span>
+          </button>
+          <button class="nav-item" data-tab="files" type="button" title="Раздача файлов">
+            <span class="nav-ic" data-icon="folder"></span>
+            <span class="sb-hide nav-lbl">Раздача файлов</span>
+          </button>
+          <button class="nav-item" data-tab="mcp" type="button" title="ИИ / MCP-сервер">
+            <span class="nav-ic" data-icon="cpu"></span>
+            <span class="sb-hide nav-lbl">ИИ / MCP-сервер</span>
+            <span id="nav-mcp-dot" class="status-dot"></span>
+          </button>
+          <button class="nav-item" data-tab="logs" type="button" title="Журнал и диагностика">
+            <span class="nav-ic" data-icon="pulse"></span>
+            <span class="sb-hide nav-lbl">Журнал и диагностика</span>
+          </button>
+        </nav>
 
-      <!-- QUICK ROOM-SCOPED ACTIONS -->
-      <div class="sidebar-block quick-actions">
-        <div class="section-label">Быстрые действия</div>
-        <div class="split-btn-row">
-          <button id="btn-demo-toggle" class="btn btn-primary btn-sm flex-1" type="button">
-            <span data-icon="cast"></span>
-            <span id="demo-btn-label">Демонстрация</span>
-          </button>
-          <button id="btn-demo-config" class="btn btn-icon sm" type="button" title="Настроить демонстрацию и выбрать ПК">
-            <span data-icon="settings"></span>
-          </button>
-        </div>
-        <div class="action-grid-2">
-          <button id="btn-quick-send-file" class="btn btn-sm" type="button">
-            <span data-icon="upload"></span>
-            <span>Файл</span>
-          </button>
-          <button id="btn-quick-msg" class="btn btn-sm" type="button">
-            <span data-icon="message"></span>
-            <span>Текст</span>
-          </button>
-          <button id="btn-lock-all" class="btn btn-danger btn-sm" type="button">
-            <span data-icon="lock"></span>
-            <span>Бан всем</span>
-          </button>
-          <button id="btn-unlock-all" class="btn btn-success btn-sm" type="button">
-            <span data-icon="unlock"></span>
-            <span>Снять бан</span>
-          </button>
-        </div>
-        <div class="action-grid-2">
-          <div class="popover-anchor">
-            <button id="btn-protect-menu" class="btn btn-sm w-full" type="button">
-              <span data-icon="shield"></span>
-              <span>Защита ▾</span>
+        <!-- QUICK ROOM-SCOPED ACTIONS -->
+        <div class="sidebar-block quick-actions">
+          <div class="section-label sb-hide">Быстрые действия</div>
+          <div class="split-btn-row">
+            <button id="btn-demo-toggle" class="btn btn-primary btn-sm flex-1" type="button" title="Демонстрация экрана">
+              <span data-icon="cast"></span>
+              <span id="demo-btn-label" class="sb-hide">Демонстрация</span>
+            </button>
+            <button id="btn-demo-config" class="btn btn-icon sm sb-hide" type="button" title="Настроить демонстрацию и выбрать ПК">
+              <span data-icon="settings"></span>
             </button>
           </div>
-          <div class="popover-anchor">
-            <button id="btn-power-menu" class="btn btn-warning btn-sm w-full" type="button">
+          <button id="btn-saved-cmds-menu" class="btn btn-sm w-full" type="button" title="Быстрый запуск сохранённых команд">
+            <span data-icon="zap"></span>
+            <span class="sb-hide">Мои команды</span>
+            <span class="sb-hide btn-chev" data-icon="chevronDown"></span>
+          </button>
+          <div class="action-grid-2">
+            <button id="btn-quick-send-file" class="btn btn-sm" type="button" title="Отправить файл">
+              <span data-icon="upload"></span>
+              <span class="sb-hide">Файл</span>
+            </button>
+            <button id="btn-quick-msg" class="btn btn-sm" type="button" title="Отправить сообщение">
+              <span data-icon="message"></span>
+              <span class="sb-hide">Текст</span>
+            </button>
+            <button id="btn-lock-all" class="btn btn-danger btn-sm" type="button" title="Забанить все экраны">
+              <span data-icon="lock"></span>
+              <span class="sb-hide">Бан всем</span>
+            </button>
+            <button id="btn-unlock-all" class="btn btn-success btn-sm" type="button" title="Снять бан со всех">
+              <span data-icon="unlock"></span>
+              <span class="sb-hide">Снять бан</span>
+            </button>
+          </div>
+          <div class="action-grid-2">
+            <button id="btn-protect-menu" class="btn btn-sm w-full" type="button" title="Защита Windows на ПК учеников">
+              <span data-icon="shield"></span>
+              <span class="sb-hide">Защита</span>
+              <span class="sb-hide btn-chev" data-icon="chevronDown"></span>
+            </button>
+            <button id="btn-power-menu" class="btn btn-warning btn-sm w-full" type="button" title="Питание класса">
               <span data-icon="power"></span>
-              <span>Питание ▾</span>
+              <span class="sb-hide">Питание</span>
+              <span class="sb-hide btn-chev" data-icon="chevronDown"></span>
             </button>
           </div>
         </div>
@@ -192,24 +198,26 @@
 
       <!-- CONNECTION POD -->
       <div class="conn-pod glass-inset">
-        <div class="conn-row">
+        <div class="conn-row sb-hide">
           <span class="conn-room-label" id="pod-room-id">LAB-101</span>
           <span class="conn-ip mono" id="pod-endpoint">0.0.0.0:45455</span>
         </div>
-        <div class="conn-psk-row">
+        <div class="conn-psk-row sb-hide">
           <span class="mono conn-psk" id="pod-psk">••••••••</span>
           <button id="btn-psk-eye" class="mini-icon-btn" type="button" title="Показать/скрыть ключ"></button>
           <button id="btn-psk-copy" class="mini-icon-btn" type="button" title="Скопировать ключ"></button>
         </div>
         <div class="conn-foot">
-          <button id="btn-open-settings" class="btn btn-sm flex-1" type="button">
+          <button id="btn-open-settings" class="btn btn-sm flex-1" type="button" title="Настройки">
             <span data-icon="settings"></span>
-            <span>Настройки</span>
+            <span class="sb-hide">Настройки</span>
           </button>
           <button id="btn-theme-toggle" class="btn btn-icon sm" type="button" title="Переключить тему (Тёмная / Светлая)"></button>
           <button id="btn-logout" class="btn btn-icon sm" type="button" title="Выйти / сменить пароль"></button>
         </div>
       </div>
+
+      <div id="sidebar-resizer" class="sidebar-resizer" title="Потяните для изменения ширины (двойной клик для сброса)"></div>
     </aside>
 
     <!-- MAIN CONTENT STAGE -->
@@ -219,7 +227,10 @@
         <header class="stage-bar glass glass-bar">
           <div class="bar-left">
             <div class="title-stack">
-              <h2 id="room-heading">Экраны класса</h2>
+              <div class="heading-row">
+                <h2 id="room-heading">Экраны класса</h2>
+                <span id="room-heading-badge" class="badge badge-accent">LAB-101</span>
+              </div>
               <div class="stats-inline">
                 <span class="stat-pill online"><i class="dot"></i><b id="stat-online">0</b> онлайн</span>
                 <span class="stat-pill locked"><i class="dot"></i><b id="stat-locked">0</b> бан</span>
@@ -231,10 +242,10 @@
           <div class="bar-right">
             <div class="search-box">
               <span class="search-ic" data-icon="search"></span>
-              <input id="grid-search" class="input" type="search" placeholder="Поиск: ПК, IP, окно..." />
+              <input id="grid-search" class="input toolbar-input" type="search" placeholder="Поиск: ПК, IP, окно..." />
             </div>
             <select id="grid-sort" class="select sort-select" title="Сортировка карточек">
-              <option value="natural">По порядку (1 → 10)</option>
+              <option value="natural">По порядку</option>
               <option value="online">Сначала онлайн</option>
               <option value="custom">Вручную (перетаскивание)</option>
               <option value="ip">По IP-адресу</option>
@@ -263,16 +274,16 @@
         </div>
       </section>
 
-      <!-- TAB 2: POWERSHELL -->
+      <!-- TAB 2: POWERSHELL STUDIO & SAVED COMMANDS -->
       <section id="tab-powershell" class="tab-panel">
         <header class="stage-bar glass glass-bar">
           <div class="title-stack">
-            <h2>Терминал PowerShell</h2>
-            <p class="muted">Удалённое выполнение команд в кодировке UTF-8 · Ctrl+Enter для запуска</p>
+            <h2>Команды PowerShell</h2>
+            <p class="muted">Ваша библиотека сохранённых сценариев, удаление и запуск в кодировке UTF-8</p>
           </div>
           <div class="bar-right">
             <select id="ps-target" class="select target-select"></select>
-            <button id="btn-ps-run" class="btn btn-primary" type="button">
+            <button id="btn-ps-run" class="btn btn-primary btn-sm" type="button">
               <span data-icon="play"></span>
               <span>Выполнить</span>
             </button>
@@ -280,18 +291,47 @@
         </header>
 
         <div class="panel-body">
-          <div class="glass glass-card ps-editor-card">
-            <div class="preset-chips" id="ps-presets"></div>
-            <textarea id="ps-script" class="textarea ps-textarea" rows="5" placeholder="Например: Get-Process | Sort-Object CPU -Descending | Select-Object -First 10"></textarea>
-            <div class="ps-editor-foot">
-              <span class="muted">Поддерживается кириллица и вывод ошибок stderr</span>
-              <div class="row-gap">
-                <button id="btn-ps-clear" class="btn btn-ghost btn-sm" type="button">Очистить вывод</button>
-                <span class="kbd">Ctrl + Enter</span>
+          <div class="ps-studio-grid">
+            <!-- LEFT: SAVED COMMANDS LIBRARY -->
+            <div class="glass glass-card ps-lib-card">
+              <div class="row-between">
+                <span class="section-label">Мои команды</span>
+                <div class="row-gap">
+                  <button id="btn-ps-presets-menu" class="btn btn-ghost btn-sm" type="button" title="Готовые шаблоны">
+                    <span>Шаблоны</span>
+                    <span class="btn-chev" data-icon="chevronDown"></span>
+                  </button>
+                  <button id="btn-ps-new" class="btn btn-sm btn-primary" type="button">
+                    <span data-icon="plus"></span>
+                    <span>Новая</span>
+                  </button>
+                </div>
               </div>
+              <div id="ps-saved-list" class="ps-cmd-list"></div>
+            </div>
+
+            <!-- RIGHT: EDITOR + OUTPUT -->
+            <div class="ps-main-col">
+              <div class="glass glass-card ps-editor-card">
+                <div class="row-gap" style="flex-wrap:nowrap;">
+                  <input id="ps-cmd-name" class="input toolbar-input flex-1" type="text" placeholder="Название команды (например: ВКЛ РОСКОМНАДЗОР)" />
+                  <button id="btn-ps-save" class="btn btn-success btn-sm" type="button">
+                    <span data-icon="save"></span>
+                    <span>Сохранить</span>
+                  </button>
+                </div>
+                <textarea id="ps-script" class="textarea ps-textarea" rows="5" placeholder="Введите PowerShell-команду..."></textarea>
+                <div class="ps-editor-foot">
+                  <span class="muted">Поддерживается кириллица и вывод ошибок stderr</span>
+                  <div class="row-gap">
+                    <button id="btn-ps-clear" class="btn btn-ghost btn-sm" type="button">Очистить вывод</button>
+                    <span class="kbd">Ctrl + Enter</span>
+                  </div>
+                </div>
+              </div>
+              <div id="ps-results" class="ps-results"></div>
             </div>
           </div>
-          <div id="ps-results" class="ps-results"></div>
         </div>
       </section>
 
@@ -303,7 +343,7 @@
             <p class="muted">Параллельная потоковая доставка с проверкой SHA-256</p>
           </div>
           <div class="bar-right">
-            <button id="btn-files-pick" class="btn btn-primary" type="button">
+            <button id="btn-files-pick" class="btn btn-primary btn-sm" type="button">
               <span data-icon="upload"></span>
               <span>Выбрать файлы...</span>
             </button>
@@ -321,7 +361,7 @@
           <div class="glass glass-card files-config">
             <div class="field-row-2">
               <div class="field-group">
-                <label for="file-dest">Папка назначения на ПК ученика</label>
+                <label for="file-dest-preset">Папка назначения на ПК ученика</label>
                 <select id="file-dest-preset" class="select">
                   <option value="@desktop">Рабочий стол (@desktop)</option>
                   <option value="@downloads">Загрузки (@downloads)</option>
@@ -360,6 +400,7 @@
           </div>
           <div class="bar-right">
             <span id="mcp-status-badge" class="badge badge-offline">Отключён</span>
+            <button id="btn-mcp-toggle" class="btn btn-primary btn-sm" type="button">Включить</button>
             <button id="btn-mcp-regen" class="btn btn-sm" type="button">
               <span data-icon="key"></span>
               <span>Сменить токен</span>
@@ -374,14 +415,14 @@
               <div class="field-group mt-10">
                 <label>Endpoint</label>
                 <div class="copy-row">
-                  <input id="mcp-url" class="input mono" type="text" readonly />
+                  <input id="mcp-url" class="input mono toolbar-input" type="text" readonly />
                   <button id="btn-mcp-copy-url" class="btn btn-sm" type="button">Копировать</button>
                 </div>
               </div>
               <div class="field-group">
                 <label>Bearer Token</label>
                 <div class="copy-row">
-                  <input id="mcp-token" class="input mono" type="password" readonly />
+                  <input id="mcp-token" class="input mono toolbar-input" type="password" readonly />
                   <button id="btn-mcp-eye" class="btn btn-icon sm" type="button"></button>
                   <button id="btn-mcp-copy-token" class="btn btn-sm" type="button">Копировать</button>
                 </div>
@@ -417,7 +458,7 @@
             <p class="muted">Состояние TLS-сервера, автопоиска UDP и живой поток событий</p>
           </div>
           <div class="bar-right">
-            <input id="log-filter" class="input log-search" type="search" placeholder="Фильтр журнала..." />
+            <input id="log-filter" class="input toolbar-input log-search" type="search" placeholder="Фильтр журнала..." />
             <button id="btn-log-copy" class="btn btn-sm" type="button">Копировать</button>
             <button id="btn-log-clear" class="btn btn-sm" type="button">Очистить</button>
           </div>
@@ -437,11 +478,17 @@
   <!-- FULL-SCREEN REMOTE CONTROL HUD -->
   <div id="remote-hud" class="remote-hud hidden">
     <div class="hud-top glass glass-bar">
-      <div class="hud-id">
-        <span id="hud-status-dot" class="status-dot online"></span>
-        <div class="hud-name-wrap">
-          <div id="hud-student-name" class="hud-name">PC1</div>
-          <div id="hud-student-meta" class="hud-meta mono">192.168.0.10 · 60 FPS</div>
+      <div class="hud-left">
+        <button id="hud-back-btn" class="btn btn-sm hud-back-btn" type="button" title="Вернуться на главный экран (Esc)">
+          <span data-icon="arrowLeft"></span>
+          <span>Назад к классу</span>
+        </button>
+        <div class="hud-id">
+          <span id="hud-status-dot" class="status-dot online"></span>
+          <div class="hud-name-wrap">
+            <div id="hud-student-name" class="hud-name">PC1</div>
+            <div id="hud-student-tags" class="hud-tags"></div>
+          </div>
         </div>
       </div>
 
@@ -458,17 +505,18 @@
           <span>Рисовать</span>
         </button>
         <select id="hud-monitor" class="select hud-select" title="Монитор ученика"></select>
-        <select id="hud-quality" class="select hud-select" title="Качество и FPS">
-          <option value="60">60 FPS Ультра (fast)</option>
-          <option value="30">30 FPS HD Баланс</option>
-          <option value="20">20 FPS Чёткое 1080p</option>
-          <option value="15">15 FPS Эконом</option>
-        </select>
+        <select id="hud-quality" class="select hud-quality-select" title="Готовое качество и FPS"></select>
+        <button id="hud-quality-gear" class="btn btn-icon sm" type="button" title="Тонкая настройка качества и FPS">
+          <span data-icon="sliders"></span>
+        </button>
         <button id="hud-syskey-btn" class="btn btn-sm" type="button" title="Перехватывать Win, Alt+Tab, Alt+F4 только когда окно активно">Блок Win</button>
         <button id="hud-lock-btn" class="btn btn-danger btn-sm" type="button">Забанить</button>
         <button id="hud-power-btn" class="btn btn-icon sm" type="button" title="Питание этого ПК"></button>
         <button id="hud-fs-btn" class="btn btn-icon sm" type="button" title="Полный экран (F11)"></button>
-        <button id="hud-close-btn" class="btn btn-icon sm" type="button" title="Закрыть (Esc)"></button>
+        <button id="hud-close-btn" class="btn btn-sm hud-exit-btn" type="button" title="Выйти в главный экран (Esc)">
+          <span data-icon="x"></span>
+          <span>Выйти</span>
+        </button>
       </div>
     </div>
 
@@ -498,10 +546,34 @@
       <button id="draw-clear-btn" class="btn btn-sm" type="button">Очистить</button>
     </div>
 
+    <!-- FLOATING QUALITY FINE-TUNE POPOVER -->
+    <div id="hud-quality-pop" class="hud-quality-pop glass hidden">
+      <div class="section-label">Настройка потока</div>
+      <div class="field-group">
+        <label>Разрешение (Ширина × Высота)</label>
+        <select id="hq-res" class="select"></select>
+      </div>
+      <div class="field-group">
+        <label>Частота кадров (FPS)</label>
+        <select id="hq-fps" class="select">
+          <option value="60">60 FPS (максимальная плавность)</option>
+          <option value="45">45 FPS</option>
+          <option value="30">30 FPS (стандарт)</option>
+          <option value="20">20 FPS</option>
+          <option value="15">15 FPS (эконом)</option>
+        </select>
+      </div>
+      <div class="field-group">
+        <div class="row-between"><label>Чёткость JPEG</label><b id="hq-q-val" class="mono">86%</b></div>
+        <input id="hq-q" class="slider" type="range" min="60" max="96" step="2" value="86" />
+      </div>
+      <button id="hq-apply" class="btn btn-primary btn-sm w-full" type="button">Применить и запомнить</button>
+    </div>
+
     <div id="hud-stage" class="hud-stage">
       <canvas id="hud-video" width="1280" height="720" tabindex="0"></canvas>
       <canvas id="hud-overlay" width="1280" height="720"></canvas>
-      <div id="hud-hint" class="hud-hint glass">Режим наблюдения · Выберите «Управление», «Взять на себя» или «Показать на ПК»</div>
+      <div id="hud-hint" class="hud-hint glass">Режим наблюдения. Выберите «Управление», «Взять на себя» или «Показать на ПК»</div>
     </div>
   </div>
 

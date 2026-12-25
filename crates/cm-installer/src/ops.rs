@@ -141,10 +141,10 @@ pub fn perform_install(
         }
     }
 
-    progress("Остановка запущенных копий...", 10, Some("• Проверка и остановка процессов...".into()));
+    progress("Остановка запущенных копий...", 10, Some("Проверка и остановка процессов...".into()));
     let _ = run_ps_hidden("Stop-Process -Name ClassroomTeacher,ClassroomStudent -Force -ErrorAction SilentlyContinue");
 
-    progress("Подготовка каталога установки...", 20, Some(format!("• Папка: {}", target_dir.display())));
+    progress("Подготовка каталога установки...", 20, Some(format!("Папка: {}", target_dir.display())));
     fs::create_dir_all(&target_dir).map_err(|e| format!("Не удалось создать папку: {e}"))?;
 
     let teacher_dst = target_dir.join("ClassroomTeacher.exe");
@@ -152,7 +152,7 @@ pub fn perform_install(
     let fw_dst = target_dir.join("setup_firewall.ps1");
 
     if install_teacher {
-        progress("Установка ClassroomTeacher.exe...", 35, Some("• Распаковка ClassroomTeacher.exe...".into()));
+        progress("Установка ClassroomTeacher.exe...", 35, Some("Распаковка ClassroomTeacher.exe...".into()));
         if TEACHER_EXE_BYTES.len() > 1000 {
             fs::write(&teacher_dst, TEACHER_EXE_BYTES)
                 .map_err(|e| format!("Ошибка записи ClassroomTeacher.exe: {e}"))?;
@@ -167,7 +167,7 @@ pub fn perform_install(
     }
 
     if install_student {
-        progress("Установка ClassroomStudent.exe...", 52, Some("• Распаковка ClassroomStudent.exe...".into()));
+        progress("Установка ClassroomStudent.exe...", 52, Some("Распаковка ClassroomStudent.exe...".into()));
         if STUDENT_EXE_BYTES.len() > 1000 {
             fs::write(&student_dst, STUDENT_EXE_BYTES)
                 .map_err(|e| format!("Ошибка записи ClassroomStudent.exe: {e}"))?;
@@ -187,7 +187,7 @@ pub fn perform_install(
 
     if install_student {
         if let Some(sc) = &opts.student_config {
-            progress("Преднастройка агента ученика...", 68, Some("• Сохранение зашифрованной конфигурации ученика...".into()));
+            progress("Преднастройка агента ученика...", 68, Some("Сохранение зашифрованной конфигурации ученика...".into()));
             let st_dir = get_app_data_dir("student");
             let st_cfg_path = st_dir.join("config.json");
             let mut st_cfg = load_config::<StudentConfig>(&st_cfg_path);
@@ -203,7 +203,7 @@ pub fn perform_install(
     }
 
     if opts.shortcuts {
-        progress("Создание ярлыков...", 78, Some("• Создание ярлыков на Рабочем столе и в меню Пуск...".into()));
+        progress("Создание ярлыков...", 78, Some("Создание ярлыков на Рабочем столе и в меню Пуск...".into()));
         if install_teacher && teacher_dst.exists() {
             create_shortcuts(&teacher_dst, "Classroom Teacher");
         }
@@ -214,7 +214,7 @@ pub fn perform_install(
     }
 
     if opts.autostart {
-        progress("Настройка автозагрузки...", 86, Some("• Добавление в автозагрузку Windows...".into()));
+        progress("Настройка автозагрузки...", 86, Some("Добавление в автозагрузку Windows...".into()));
         if install_student && student_dst.exists() {
             register_autostart("ClassroomStudent", &student_dst);
             progress("Автозагрузка настроена", 88, Some("✓ ClassroomStudent добавлен в автозагрузку".into()));
@@ -225,7 +225,7 @@ pub fn perform_install(
     }
 
     if opts.firewall && fw_dst.exists() {
-        progress("Настройка Брандмауэра Windows...", 92, Some("• Открытие портов TCP 45455 / UDP 45454...".into()));
+        progress("Настройка Брандмауэра Windows...", 92, Some("Открытие портов TCP 45455 / UDP 45454...".into()));
         let esc = fw_dst.to_string_lossy().replace('\'', "''");
         let direct = run_ps_hidden(&format!("& '{esc}'"));
         if direct.is_ok() {

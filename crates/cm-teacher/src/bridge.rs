@@ -96,6 +96,8 @@ pub fn config_public(c: &TeacherConfig) -> Value {
         "sort_mode": sort_mode,
         "card_scale": card_scale,
         "card_order": card_order,
+        "sidebar_width": cfg.sidebar_width.clamp(248, 380),
+        "sidebar_collapsed": cfg.sidebar_collapsed,
         "power_countdown_seconds": cfg.power_countdown_seconds,
         "thumb_fps": cfg.thumb_fps,
         "live_fps": cfg.live_fps,
@@ -501,14 +503,36 @@ async fn dispatch_rpc(st: &BridgeState, method: &str, body: &Value) -> Result<Va
                 if let Some(v) = patch.get("lock_color").and_then(|x| x.as_str()) {
                     c.lock_color = v.to_string();
                 }
+                if let Some(v) = patch.get("sidebar_width").and_then(|x| x.as_u64()) {
+                    c.sidebar_width = (v as u32).clamp(248, 380);
+                }
+                if let Some(v) = patch.get("sidebar_collapsed").and_then(|x| x.as_bool()) {
+                    c.sidebar_collapsed = v;
+                }
                 if let Some(v) = patch.get("live_fps").and_then(|x| x.as_f64()) {
                     c.live_fps = v.clamp(5.0, 60.0);
                 }
                 if let Some(v) = patch.get("live_width").and_then(|x| x.as_u64()) {
-                    c.live_width = v.clamp(640, 3840) as u32;
+                    c.live_width = if v == 0 { 0 } else { v.clamp(640, 3840) as u32 };
                 }
                 if let Some(v) = patch.get("live_quality").and_then(|x| x.as_u64()) {
-                    c.live_quality = v.clamp(40, 95) as u8;
+                    c.live_quality = v.clamp(40, 96) as u8;
+                }
+                if let Some(v) = patch.get("demo_fps").and_then(|x| x.as_f64()) {
+                    c.demo_fps = v.clamp(1.0, 60.0);
+                }
+                if let Some(v) = patch.get("demo_width").and_then(|x| x.as_u64()) {
+                    c.demo_width = if v == 0 { 0 } else { v.clamp(640, 3840) as u32 };
+                }
+                if let Some(v) = patch.get("demo_quality").and_then(|x| x.as_u64()) {
+                    c.demo_quality = v.clamp(40, 96) as u8;
+                }
+                if let Some(arr) = patch.get("saved_commands").and_then(|x| x.as_array()) {
+                    let parsed: Vec<cm_core::config::SavedCommand> = arr
+                        .iter()
+                        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+                        .collect();
+                    c.saved_commands = parsed;
                 }
                 if let Some(v) = patch.get("power_countdown_seconds").and_then(|x| x.as_u64()) {
                     c.power_countdown_seconds = v.clamp(0, 120) as u32;
@@ -608,6 +632,55 @@ async fn dispatch_rpc(st: &BridgeState, method: &str, body: &Value) -> Result<Va
             c.student_preferred_monitors.remove(cid);
             save_config(&srv.config_path, &*c).map_err(|e| e.to_string())?;
             Ok(json!({ "ok": true }))
+        }
+        "save_command" => {
+            let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let script = body.get("script").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let prev_name = body.get("prev_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() || script.is_empty() {
+                return Err("Укажите название и текст команды".into());
+            }
+            let cfg_pub = {
+                let mut c = srv.config.write().await;
+                let match_target = if !prev_name.is_empty() { prev_name } else { name };
+                if let Some(existing) = c
+                    .saved_commands
+                    .iter_mut()
+                    .find(|cmd| cmd.name.trim().eq_ignore_ascii_case(match_target))
+                {
+                    existing.name = name.to_string();
+                    existing.script = script.to_string();
+                } else if let Some(existing) = c
+                    .saved_commands
+                    .iter_mut()
+                    .find(|cmd| cmd.name.trim().eq_ignore_ascii_case(name))
+                {
+                    existing.name = name.to_string();
+                    existing.script = script.to_string();
+                } else {
+                    c.saved_commands.push(cm_core::config::SavedCommand {
+                        name: name.to_string(),
+                        script: script.to_string(),
+                    });
+                }
+                save_config(&srv.config_path, &*c).map_err(|e| e.to_string())?;
+                config_public(&c)
+            };
+            Ok(json!({ "ok": true, "config_public": cfg_pub }))
+        }
+        "delete_command" => {
+            let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() {
+                return Err("Не указано имя команды".into());
+            }
+            let cfg_pub = {
+                let mut c = srv.config.write().await;
+                c.saved_commands
+                    .retain(|cmd| !cmd.name.trim().eq_ignore_ascii_case(name));
+                save_config(&srv.config_path, &*c).map_err(|e| e.to_string())?;
+                config_public(&c)
+            };
+            Ok(json!({ "ok": true, "config_public": cfg_pub }))
         }
         "lock_students" => {
             let ids = str_vec(body, "client_ids");
@@ -738,6 +811,7 @@ async fn dispatch_rpc(st: &BridgeState, method: &str, body: &Value) -> Result<Va
         "start_demo" => {
             let fps = body.get("fps").and_then(|v| v.as_f64());
             let width = body.get("width").and_then(|v| v.as_u64()).map(|x| x as u32);
+            let quality = body.get("quality").and_then(|v| v.as_u64()).map(|x| x as u8);
             let fullscreen = body.get("fullscreen").and_then(|v| v.as_bool());
             let monitor = body.get("monitor").and_then(|v| v.as_i64()).map(|x| x as i32);
             let target_ids = match body.get("target_ids") {
@@ -750,19 +824,44 @@ async fn dispatch_rpc(st: &BridgeState, method: &str, body: &Value) -> Result<Va
             };
             {
                 let mut c = srv.config.write().await;
-                if let Some(f) = fps { c.demo_fps = f; }
-                if let Some(w) = width { c.demo_width = w; }
+                if let Some(f) = fps { c.demo_fps = f.clamp(1.0, 60.0); }
+                if let Some(w) = width { c.demo_width = if w == 0 { 0 } else { w.clamp(640, 3840) }; }
+                if let Some(q) = quality { c.demo_quality = q.clamp(40, 96); }
                 if let Some(fs) = fullscreen { c.demo_fullscreen = fs; }
                 if let Some(m) = monitor { c.demo_monitor = m; }
                 let _ = save_config(&srv.config_path, &*c);
             }
-            srv.start_demo_broadcast(fps, width, None, fullscreen, None, monitor, target_ids)
+            srv.start_demo_broadcast(fps, width, quality, fullscreen, None, monitor, target_ids)
                 .await;
             Ok(json!({ "ok": true }))
         }
         "stop_demo" => {
             srv.stop_demo_broadcast().await;
             Ok(json!({ "ok": true }))
+        }
+        "set_mcp_enabled" => {
+            let enabled = body.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (port, tok, cfg_pub) = {
+                let mut c = srv.config.write().await;
+                c.mcp_enabled = enabled;
+                if c.mcp_token.trim().is_empty() {
+                    c.mcp_token = generate_mcp_token();
+                }
+                save_config(&srv.config_path, &*c).map_err(|e| e.to_string())?;
+                (c.mcp_port, c.mcp_token.clone(), config_public(&c))
+            };
+            let old = st.mcp.lock().unwrap().take();
+            if let Some(m) = old {
+                m.stop();
+            }
+            let mut bound = 0u16;
+            if enabled {
+                let cb = st.mcp_activity_cb.clone();
+                let new_mcp = Arc::new(ClassroomMCPServer::new(srv.clone(), port, tok, move |l| cb(l)));
+                bound = new_mcp.start().await.map_err(|e| e.to_string())?;
+                *st.mcp.lock().unwrap() = Some(new_mcp);
+            }
+            Ok(json!({ "ok": true, "mcp_port": bound, "config_public": cfg_pub }))
         }
         "regenerate_mcp_token" => {
             let (new_tok, port, cfg_pub) = {

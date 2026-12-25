@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "cm-core"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "cm-installer"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "cm-core",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "cm-student"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "cm-core",
@@ -531,11 +531,12 @@ dependencies = [
  "windows-sys 0.59.0",
  "winresource",
  "wry",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "cm-teacher"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "axum",

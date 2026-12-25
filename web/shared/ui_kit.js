@@ -45,6 +45,14 @@
     key: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
     users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     sparkle: '<path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/>',
+    arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+    chevronLeft: '<polyline points="15 18 9 12 15 6"/>',
+    chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+    chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+    zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
+    edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
+    sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
   };
 
   function icon(name, size = 16) {
@@ -189,6 +197,8 @@
       }
 
       document.body.appendChild(layer);
+      upgradeSelects(card);
+      attachScrollMasks(card);
       if (onMount) onMount({ card, close, layer });
     });
   }
@@ -275,6 +285,124 @@
     }
   }
 
+  // Custom Liquid Glass Select Dropdown Enhancer (keeps native <select> synced)
+  let openMenu = null;
+  let openTrigger = null;
+
+  function closeGlassSelectMenu() {
+    if (openMenu) { openMenu.remove(); openMenu = null; }
+    if (openTrigger) { openTrigger.classList.remove("open"); openTrigger = null; }
+  }
+  document.addEventListener("mousedown", (e) => {
+    if (openMenu && !e.target.closest("#glass-select-menu") && !e.target.closest(".glass-select-btn")) {
+      closeGlassSelectMenu();
+    }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeGlassSelectMenu(); });
+  window.addEventListener("resize", closeGlassSelectMenu);
+
+  function syncSelect(sel) {
+    if (!sel || !sel._cmBtn) return;
+    const lbl = sel._cmBtn.querySelector(".glass-select-label");
+    if (!lbl) return;
+    const opt = sel.options[sel.selectedIndex] || sel.options[0];
+    lbl.textContent = opt ? opt.textContent : "";
+  }
+
+  function upgradeSelect(sel) {
+    if (!sel || sel.dataset.cmUpgraded) return;
+    sel.dataset.cmUpgraded = "1";
+    const wrap = document.createElement("div");
+    wrap.className = "glass-select-wrap";
+    if (sel.className) {
+      sel.className.split(/\s+/).forEach((c) => {
+        if (c && c !== "select") wrap.classList.add(c);
+      });
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "glass-select-btn";
+    if (sel.title) btn.title = sel.title;
+    btn.innerHTML = `<span class="glass-select-label"></span><span class="glass-select-chev">${icon("chevronDown", 14)}</span>`;
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    wrap.appendChild(btn);
+    sel._cmBtn = btn;
+    syncSelect(sel);
+
+    const obs = new MutationObserver(() => syncSelect(sel));
+    obs.observe(sel, { childList: true, subtree: true, characterData: true });
+    sel.addEventListener("change", () => syncSelect(sel));
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (openTrigger === btn) { closeGlassSelectMenu(); return; }
+      closeGlassSelectMenu();
+      const menu = document.createElement("div");
+      menu.id = "glass-select-menu";
+      Array.from(sel.options).forEach((opt, idx) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = `glass-select-opt${idx === sel.selectedIndex ? " active" : ""}`;
+        item.innerHTML = `<span>${escapeHtml(opt.textContent)}</span>${idx === sel.selectedIndex ? icon("check", 14) : ""}`;
+        item.addEventListener("click", () => {
+          sel.selectedIndex = idx;
+          sel.value = opt.value;
+          syncSelect(sel);
+          closeGlassSelectMenu();
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        menu.appendChild(item);
+      });
+      document.body.appendChild(menu);
+      const br = btn.getBoundingClientRect();
+      menu.style.minWidth = `${Math.max(170, br.width)}px`;
+      const mr = menu.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - br.bottom - 10;
+      let top = br.bottom + 6;
+      if (spaceBelow < Math.min(mr.height, 260) && br.top > mr.height + 10) {
+        top = br.top - mr.height - 6;
+      }
+      const left = Math.max(10, Math.min(br.left, window.innerWidth - mr.width - 10));
+      menu.style.top = `${Math.max(10, top)}px`;
+      menu.style.left = `${left}px`;
+      btn.classList.add("open");
+      openMenu = menu;
+      openTrigger = btn;
+    });
+  }
+
+  function upgradeSelects(root = document) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll("select.select").forEach(upgradeSelect);
+  }
+
+  // Dynamic feathered alpha scroll masks on scrollable panels (zero harsh line cuts)
+  function updateScrollFeather(el) {
+    if (!el) return;
+    const top = el.scrollTop > 4;
+    const bot = el.scrollHeight - el.clientHeight - el.scrollTop > 4;
+    el.classList.toggle("mask-top", top && !bot);
+    el.classList.toggle("mask-bottom", !top && bot);
+    el.classList.toggle("mask-both", top && bot);
+  }
+
+  function attachScrollMasks(root = document) {
+    const sel = ".grid-scroll, .panel-body, .modal-body, .sidebar-body, .ps-cmd-list, .ps-res-pre, .mcp-tools-list, .log-box, .demo-pc-list, .setup-stage, .install-log";
+    if (!root || !root.querySelectorAll) return;
+    const ro = typeof ResizeObserver === "function"
+      ? new ResizeObserver((entries) => entries.forEach((e) => updateScrollFeather(e.target)))
+      : null;
+    root.querySelectorAll(sel).forEach((el) => {
+      if (el.dataset.cmFeather) return;
+      el.dataset.cmFeather = "1";
+      el.classList.add("scroll-feather");
+      el.addEventListener("scroll", () => updateScrollFeather(el), { passive: true });
+      if (ro) ro.observe(el);
+      requestAnimationFrame(() => updateScrollFeather(el));
+    });
+  }
+
   global.CMUI = {
     icon,
     escapeHtml,
@@ -288,5 +416,9 @@
     captureRects,
     animateFlip,
     ensureAurora,
+    upgradeSelects,
+    syncSelect,
+    attachScrollMasks,
+    updateScrollFeather,
   };
 })(window);

@@ -4,7 +4,9 @@ use cm_core::config::{get_app_data_dir, load_config, save_config, StudentConfig}
 use cm_core::security::{hash_password, verify_password};
 use cm_core::updater::cleanup_old_executable;
 use cm_core::version::APP_VERSION;
-use cm_core::win_dpi::{acquire_single_instance, enable_per_monitor_dpi_v2};
+use cm_core::win_dpi::{acquire_single_instance, apply_exe_icon_to_hwnd, enable_per_monitor_dpi_v2};
+#[cfg(windows)]
+use tao::platform::windows::WindowExtWindows;
 use cm_student::client::{ClientEvent, StudentClient};
 use cm_student::overlays::ban::ScreenLockOverlay;
 use cm_student::overlays::demo::DemoViewerOverlay;
@@ -84,6 +86,9 @@ fn open_dialog(
         .with_always_on_top(true)
         .build(target)
         .ok()?;
+
+    #[cfg(windows)]
+    apply_exe_icon_to_hwnd(window.hwnd() as isize);
 
     let html = build_student_html();
     let webview = WebViewBuilder::with_web_context(web_ctx)

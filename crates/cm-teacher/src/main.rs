@@ -4,7 +4,7 @@ use cm_core::config::{get_app_data_dir, load_config, save_config, TeacherConfig}
 use cm_core::security::generate_mcp_token;
 use cm_core::updater::cleanup_old_executable;
 use cm_core::version::APP_VERSION;
-use cm_core::win_dpi::{acquire_single_instance, enable_per_monitor_dpi_v2};
+use cm_core::win_dpi::{acquire_single_instance, apply_exe_icon_to_hwnd, enable_per_monitor_dpi_v2};
 use cm_teacher::bridge::{start_bridge, BridgeState, BridgeUiCommand};
 use cm_teacher::mcp_server::ClassroomMCPServer;
 use cm_teacher::server::TeacherServer;
@@ -126,6 +126,8 @@ fn main() {
     let teacher_hwnd: isize = window.hwnd() as isize;
     #[cfg(not(windows))]
     let teacher_hwnd: isize = 0;
+
+    apply_exe_icon_to_hwnd(teacher_hwnd);
 
     let active_hook_cid: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
     let hook_cid_cb = active_hook_cid.clone();

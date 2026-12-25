@@ -1,5 +1,6 @@
-/* Classroom Manager v4.0 — Teacher Liquid Glass SPA
- * Zero external CDNs · Binary WebSocket 60 FPS · FLIP choreography · Full remote HUD + comet tail draw
+/* Classroom Manager v4.0.1 — Teacher Liquid Glass SPA
+ * Zero external CDNs, binary WebSocket 60 FPS, FLIP choreography, Saved Commands Studio,
+ * Collapsible/Resizable Sidebar, custom glass selects, blur scroll masks, clean Russian copy.
  */
 (function () {
   "use strict";
@@ -8,13 +9,39 @@
   const SWATCHES = ["#FF2E93", "#0A84FF", "#30D158", "#FF9F0A", "#BF5AF2", "#FF453A"];
   const SCALE_MAP = ["size-s", "size-m", "size-l", "size-xl"];
   const SCALE_LABELS = ["S", "M", "L", "XL"];
-  const PS_PRESETS = [
-    { label: "Закрыть браузеры", code: "Stop-Process -Name chrome,msedge,browser -Force -ErrorAction SilentlyContinue; 'Браузеры закрыты'" },
-    { label: "Топ процессов", code: "Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 Name, CPU, @{N='RAM_MB';E={[math]::Round($_.WS/1MB,1)}} | Format-Table -AutoSize" },
-    { label: "Диски", code: "Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{N='Free_GB';E={[math]::Round($_.Free/1GB,1)}}, @{N='Used_GB';E={[math]::Round($_.Used/1GB,1)}}" },
-    { label: "IP-адреса", code: "Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' } | Select-Object InterfaceAlias, IPAddress" },
-    { label: "Очистить Temp", code: "Remove-Item -Path \"$env:TEMP\\*\" -Recurse -Force -ErrorAction SilentlyContinue; 'Temp очищен'" },
+  const SIDEBAR_MIN = 248;
+  const SIDEBAR_MAX = 380;
+  const SIDEBAR_DEFAULT = 276;
+
+  // Ready-made stream quality presets (width = 0 means native 1:1)
+  const STREAM_PRESETS = [
+    { id: "native_60", title: "Оригинал 1:1", label: "Оригинал 1:1, 60 FPS, 90%", res: "Оригинал 1:1", width: 0, fps: 60, quality: 90 },
+    { id: "uhd_30", title: "4K UHD", label: "4K (3840×2160), 30 FPS, 92%", res: "3840×2160", width: 3840, fps: 30, quality: 92 },
+    { id: "qhd_60", title: "2K QHD", label: "2K (2560×1440), 60 FPS, 88%", res: "2560×1440", width: 2560, fps: 60, quality: 88 },
+    { id: "fhd_60", title: "Full HD 60", label: "Full HD (1920×1080), 60 FPS, 86%", res: "1920×1080", width: 1920, fps: 60, quality: 86 },
+    { id: "fhd_30_max", title: "Full HD Max", label: "Full HD (1920×1080), 30 FPS, 94%", res: "1920×1080", width: 1920, fps: 30, quality: 94 },
+    { id: "hdplus_60", title: "HD+ 60", label: "HD+ (1600×900), 60 FPS, 82%", res: "1600×900", width: 1600, fps: 60, quality: 82 },
+    { id: "hd_60", title: "HD 60", label: "HD (1280×720), 60 FPS, 78%", res: "1280×720", width: 1280, fps: 60, quality: 78 },
+    { id: "eco_20", title: "Эконом", label: "Эконом (1280×720), 20 FPS, 68%", res: "1280×720", width: 1280, fps: 20, quality: 68 },
   ];
+
+  const RES_OPTIONS = [
+    { value: "0", label: "Оригинал 1:1 (без сжатия)" },
+    { value: "3840", label: "3840×2160 (4K UHD)" },
+    { value: "2560", label: "2560×1440 (2K QHD)" },
+    { value: "1920", label: "1920×1080 (Full HD)" },
+    { value: "1600", label: "1600×900 (HD+)" },
+    { value: "1280", label: "1280×720 (HD)" },
+  ];
+
+  const STARTER_TEMPLATES = [
+    { name: "Закрыть браузеры", script: "Stop-Process -Name browser,chrome,msedge,opera,firefox -Force -ErrorAction SilentlyContinue; 'Готово'" },
+    { name: "Топ-10 процессов по памяти", script: "Get-Process | Sort-Object WS -Descending | Select-Object -First 10 Name, Id, @{N='MB';E={[math]::Round($_.WS/1MB,1)}} | Format-Table -AutoSize" },
+    { name: "Свободное место на дисках", script: "Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{N='Free_GB';E={[math]::Round($_.Free/1GB,1)}}, @{N='Used_GB';E={[math]::Round($_.Used/1GB,1)}}" },
+    { name: "Имя ПК, пользователь и IP", script: "hostname; whoami; (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.IPAddress -notlike '127.*'}).IPAddress" },
+    { name: "Очистить папку Temp", script: "Remove-Item -Path \"$env:TEMP\\*\" -Recurse -Force -ErrorAction SilentlyContinue; 'Готово'" },
+  ];
+
   const MCP_TOOLS = [
     ["list_classrooms", "Показать список кабинетов и текущий активный кабинет."],
     ["list_students", "Список всех подключённых ПК учеников."],
@@ -24,11 +51,10 @@
     ["send_message", "Показать сообщение на экране ученика или класса."],
     ["set_screen_lock", "Забанить или разбанить экран одного ПК или класса."],
     ["send_file", "Передать локальный файл на ПК учеников (SHA-256)."],
-    ["write_remote_file", "Создать файл из текста/base64 и отправить ученикам."],
-    ["browse_local_files", "Просмотр локальных папок учителя (@desktop/@downloads)."],
+    ["write_remote_file", "Создать файл из текста или base64 и отправить ученикам."],
+    ["browse_local_files", "Просмотр локальных папок учителя (@desktop, @downloads)."],
   ];
 
-  // Layout-independent KeyboardEvent.code -> [Win32 VK, ScanCode, Extended]
   const CODE_TO_WIN32 = {
     Backspace: [0x08, 0x0E, false], Tab: [0x09, 0x0F, false], Enter: [0x0D, 0x1C, false],
     ShiftLeft: [0xA0, 0x2A, false], ShiftRight: [0xA1, 0x36, false],
@@ -54,23 +80,16 @@
     NumpadAdd: [0x6B, 0x4E, false], NumpadSubtract: [0x6D, 0x4A, false],
     NumpadDecimal: [0x6E, 0x53, false], NumpadDivide: [0x6F, 0x35, true], NumpadEnter: [0x0D, 0x1C, true],
   };
-  for (let i = 0; i < 26; i++) {
-    const ch = String.fromCharCode(65 + i);
-    CODE_TO_WIN32["Key" + ch] = [65 + i, 0, false];
-  }
-  for (let i = 0; i < 10; i++) {
-    CODE_TO_WIN32["Digit" + i] = [48 + i, 0, false];
-  }
-  for (let i = 1; i <= 12; i++) {
-    CODE_TO_WIN32["F" + i] = [0x70 + i - 1, 0, false];
-  }
+  for (let i = 0; i < 26; i++) CODE_TO_WIN32["Key" + String.fromCharCode(65 + i)] = [65 + i, 0, false];
+  for (let i = 0; i < 10; i++) CODE_TO_WIN32["Digit" + i] = [48 + i, 0, false];
+  for (let i = 1; i <= 12; i++) CODE_TO_WIN32["F" + i] = [0x70 + i - 1, 0, false];
 
   const params = new URLSearchParams(location.search);
   const PREVIEW_SCENE = params.get("preview") || "";
   const SESSION_TOKEN = params.get("token") || window.__CM_TOKEN__ || "";
 
   const state = {
-    version: "4.0.0",
+    version: "4.0.1",
     config: null,
     localIps: [],
     certFp: "",
@@ -83,6 +102,9 @@
     demoTargets: null,
     pskVisible: false,
     mcpTokenVisible: false,
+    sidebarWidth: SIDEBAR_DEFAULT,
+    sidebarCollapsed: false,
+    editingCmdName: "",
     logs: [],
     mcpLogs: [],
     queuedFiles: [],
@@ -92,7 +114,7 @@
     hud: {
       open: false,
       cid: null,
-      mode: "view", // view | control | takeover | pointer
+      mode: "view",
       drawOn: false,
       drawTool: "freehand",
       drawColor: "#FF2E93",
@@ -100,7 +122,9 @@
       drawFade: 2.0,
       sysKey: false,
       monitor: 1,
-      qualityFps: 60,
+      width: 1920,
+      fps: 60,
+      quality: 86,
       frames: 0,
       fpsTick: performance.now(),
       fpsVal: 0,
@@ -109,19 +133,41 @@
       drawingShape: null,
       lastPointerSend: 0,
       lastMoveSend: 0,
-      strokes: [], // { tool, color, width, fade, pts:[{x,y,t}], start, end, doneAt }
+      strokes: [],
       rafId: 0,
     },
   };
 
-  // ================= HELPERS =================
   const $ = (id) => document.getElementById(id);
   const qs = (sel, root = document) => root.querySelector(sel);
   const qsa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+  function snapWidth(rawW) {
+    const n = Number(rawW);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const std = [1280, 1600, 1920, 2560, 3840];
+    let best = std[0];
+    let bestDiff = Math.abs(n - best);
+    for (const s of std) {
+      const d = Math.abs(n - s);
+      if (d < bestDiff) { best = s; bestDiff = d; }
+    }
+    return best;
+  }
+
+  function findMatchingPreset(width, fps) {
+    const sw = snapWidth(width);
+    const f = Number(fps) || 60;
+    let found = STREAM_PRESETS.find((p) => p.width === sw && p.fps === f);
+    if (!found) found = STREAM_PRESETS.find((p) => p.width === sw);
+    return found || STREAM_PRESETS[3];
+  }
+
   function hydrateIcons() {
     qsa("[data-icon]").forEach((el) => {
-      el.innerHTML = U.icon(el.dataset.icon, el.closest(".empty-icon") ? 28 : el.closest(".dropzone-ic") ? 24 : 16);
+      const name = el.dataset.icon;
+      const sz = el.closest(".empty-icon") ? 28 : el.closest(".dropzone-ic") ? 24 : el.closest(".btn-chev") ? 13 : 16;
+      el.innerHTML = U.icon(name, sz);
     });
     const setBtnIc = (id, name, size = 15) => { const el = $(id); if (el) el.innerHTML = U.icon(name, size); };
     setBtnIc("btn-add-room", "plus", 14);
@@ -131,11 +177,103 @@
     setBtnIc("btn-mcp-eye", state.mcpTokenVisible ? "eyeOff" : "eye", 15);
     setBtnIc("hud-power-btn", "power", 15);
     setBtnIc("hud-fs-btn", document.fullscreenElement ? "minimize" : "maximize", 15);
-    setBtnIc("hud-close-btn", "x", 16);
     qsa("[data-toggle-pw]").forEach((b) => { b.innerHTML = U.icon("eye", 15); });
     const gen = $("btn-gen-psk");
     if (gen) gen.innerHTML = U.icon("refresh", 14);
     updateThemeIcon();
+    updateCollapseIcon();
+  }
+
+  function updateCollapseIcon() {
+    const btn = $("btn-sidebar-collapse");
+    if (!btn) return;
+    btn.innerHTML = U.icon(state.sidebarCollapsed ? "chevronRight" : "chevronLeft", 15);
+    btn.title = state.sidebarCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
+  }
+
+  function applySidebarState(width, collapsed, persist = false) {
+    state.sidebarWidth = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(Number(width) || SIDEBAR_DEFAULT)));
+    state.sidebarCollapsed = !!collapsed;
+    const shell = $("app-shell");
+    shell.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    shell.style.setProperty("--sidebar-w", state.sidebarCollapsed ? "68px" : `${state.sidebarWidth}px`);
+    updateCollapseIcon();
+    renderRooms();
+    if (persist && state.config) {
+      state.config.sidebar_width = state.sidebarWidth;
+      state.config.sidebar_collapsed = state.sidebarCollapsed;
+      rpc("save_settings", { patch: { sidebar_width: state.sidebarWidth, sidebar_collapsed: state.sidebarCollapsed } }).catch(() => {});
+    }
+  }
+
+  function setupSidebarResizer() {
+    const resizer = $("sidebar-resizer");
+    const shell = $("app-shell");
+    if (!resizer) return;
+    let dragging = false;
+    let startX = 0;
+    let startW = state.sidebarWidth;
+
+    resizer.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      dragging = true;
+      startX = e.clientX;
+      startW = state.sidebarCollapsed ? 68 : state.sidebarWidth;
+      shell.classList.add("resizing");
+      resizer.setPointerCapture(e.pointerId);
+    });
+    resizer.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const raw = startW + (e.clientX - startX);
+      if (raw < 155) {
+        if (!state.sidebarCollapsed) {
+          state.sidebarCollapsed = true;
+          shell.classList.add("sidebar-collapsed");
+          shell.style.setProperty("--sidebar-w", "68px");
+          updateCollapseIcon();
+          renderRooms();
+        }
+      } else {
+        const clamped = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(raw)));
+        if (state.sidebarCollapsed && raw > 170) {
+          state.sidebarCollapsed = false;
+          shell.classList.remove("sidebar-collapsed");
+          updateCollapseIcon();
+          renderRooms();
+        }
+        if (!state.sidebarCollapsed) {
+          state.sidebarWidth = clamped;
+          shell.style.setProperty("--sidebar-w", `${clamped}px`);
+        }
+      }
+    });
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      shell.classList.remove("resizing");
+      applySidebarState(state.sidebarWidth, state.sidebarCollapsed, true);
+    };
+    resizer.addEventListener("pointerup", endDrag);
+    resizer.addEventListener("pointercancel", endDrag);
+    resizer.addEventListener("dblclick", () => applySidebarState(SIDEBAR_DEFAULT, false, true));
+  }
+
+  function syncFloatingHeaderPadding() {
+    qsa(".tab-panel").forEach((panel) => {
+      const bar = qs(".stage-bar", panel);
+      const scroller = qs(".grid-scroll, .panel-body", panel);
+      if (!bar || !scroller) return;
+      const h = bar.offsetHeight;
+      if (h > 0) scroller.style.paddingTop = `${h + 14}px`;
+      U.updateScrollFeather(scroller);
+    });
+  }
+
+  function setupFloatingHeaderObserver() {
+    if (typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(() => syncFloatingHeaderPadding());
+    qsa(".stage-bar").forEach((b) => ro.observe(b));
+    window.addEventListener("resize", syncFloatingHeaderPadding);
   }
 
   function updateThemeIcon() {
@@ -176,6 +314,10 @@
     return rooms.find((r) => r.id.toLowerCase() === cfgId.toLowerCase()) || rooms[0];
   }
 
+  function savedCommands() {
+    return (state.config && Array.isArray(state.config.saved_commands)) ? state.config.saved_commands : [];
+  }
+
   function filteredStudents({ onlineOnly = false } = {}) {
     const q = ($("grid-search") ? $("grid-search").value : "").trim().toLowerCase();
     const rf = state.activeRoomFilter;
@@ -198,9 +340,7 @@
         if (a.online !== b.online) return a.online ? -1 : 1;
         return U.naturalCompare(a.label, b.label);
       }
-      if (sortMode === "ip") {
-        return U.naturalCompare(a.ip, b.ip) || U.naturalCompare(a.label, b.label);
-      }
+      if (sortMode === "ip") return U.naturalCompare(a.ip, b.ip) || U.naturalCompare(a.label, b.label);
       if (sortMode === "custom") {
         const ia = orderIdx.has(a.client_id) ? orderIdx.get(a.client_id) : 99999;
         const ib = orderIdx.has(b.client_id) ? orderIdx.get(b.client_id) : 99999;
@@ -213,7 +353,7 @@
   }
 
   function scopedRoomLabel() {
-    if (state.activeRoomFilter === "__ALL_ROOMS__") return "ВСЕ КАБИНЕТЫ";
+    if (state.activeRoomFilter === "__ALL_ROOMS__") return "Все кабинеты";
     const r = activeRoomObj();
     return r ? (r.name || r.id) : "кабинет";
   }
@@ -226,29 +366,23 @@
   }
 
   async function rpc(method, payload = {}) {
-    if (PREVIEW_SCENE) {
-      return handlePreviewRpc(method, payload);
-    }
+    if (PREVIEW_SCENE) return handlePreviewRpc(method, payload);
     const resp = await fetch("/api/rpc", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CM-Token": SESSION_TOKEN },
       body: JSON.stringify({ method, ...payload }),
     });
     const data = await resp.json().catch(() => ({ ok: false, error: "Ошибка ответа сервера" }));
-    if (!resp.ok || data.ok === false) {
-      throw new Error(data.error || `HTTP ${resp.status}`);
-    }
+    if (!resp.ok || data.ok === false) throw new Error(data.error || `HTTP ${resp.status}`);
     return data;
   }
 
   function wsSend(obj) {
     if (PREVIEW_SCENE) return;
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify(obj));
-    }
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(obj));
   }
 
-  // ================= WEBSOCKET BINARY STREAM =================
+  // ================= WEBSOCKET BINARY STREAM (LATEST-FRAME QUEUE) =================
   function connectWs() {
     if (PREVIEW_SCENE) return;
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -261,7 +395,6 @@
         try { handleServerEvent(JSON.parse(ev.data)); } catch (_) {}
         return;
       }
-      // Binary frame: [0x01][cid_len][cid_utf8][jpeg]
       const bytes = new Uint8Array(ev.data);
       if (bytes.length < 3 || bytes[0] !== 0x01) return;
       const cidLen = bytes[1];
@@ -270,7 +403,6 @@
       const jpeg = bytes.subarray(2 + cidLen);
       renderFrameForClient(cid, jpeg);
     };
-
     ws.onclose = () => {
       state.ws = null;
       setTimeout(() => { if (!PREVIEW_SCENE) connectWs(); }, 1500);
@@ -306,17 +438,20 @@
       if (state.mcpLogs.length > 250) state.mcpLogs.pop();
       renderMcpLog();
     } else if (ev.type === "files_dropped") {
-      if (Array.isArray(ev.paths) && ev.paths.length) {
-        handleNativeDroppedFiles(ev.paths);
-      }
+      if (Array.isArray(ev.paths) && ev.paths.length) handleNativeDroppedFiles(ev.paths);
     } else if (ev.type === "window_focus" && !ev.focused) {
       safeReleaseHudControls(false);
     }
   }
 
   const decodingMap = new Set();
+  const pendingFrames = new Map();
+
   function renderFrameForClient(cid, jpegBytes) {
-    if (decodingMap.has(cid)) return;
+    if (decodingMap.has(cid)) {
+      pendingFrames.set(cid, jpegBytes);
+      return;
+    }
     decodingMap.add(cid);
     const blob = new Blob([jpegBytes], { type: "image/jpeg" });
     createImageBitmap(blob).then((bmp) => {
@@ -327,6 +462,8 @@
           if (cardCanvas.width !== 480 || cardCanvas.height !== 270) {
             cardCanvas.width = 480; cardCanvas.height = 270;
           }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
           ctx.drawImage(bmp, 0, 0, cardCanvas.width, cardCanvas.height);
         }
         if (state.hud.open && state.hud.cid === cid) {
@@ -335,7 +472,10 @@
             hv.width = bmp.width; hv.height = bmp.height;
             syncHudOverlaySize();
           }
-          hv.getContext("2d").drawImage(bmp, 0, 0);
+          const hctx = hv.getContext("2d");
+          hctx.imageSmoothingEnabled = true;
+          hctx.imageSmoothingQuality = "high";
+          hctx.drawImage(bmp, 0, 0);
           state.hud.resW = bmp.width;
           state.hud.resH = bmp.height;
           state.hud.frames++;
@@ -350,16 +490,39 @@
       } finally {
         bmp.close();
         decodingMap.delete(cid);
+        const nxt = pendingFrames.get(cid);
+        if (nxt) {
+          pendingFrames.delete(cid);
+          renderFrameForClient(cid, nxt);
+        }
       }
-    }).catch(() => decodingMap.delete(cid));
+    }).catch(() => {
+      decodingMap.delete(cid);
+      pendingFrames.delete(cid);
+    });
   }
 
-  // ================= AUTH / BOOTSTRAP =================
+  // ================= BOOTSTRAP & AUTH =================
+  function populateQualitySelects() {
+    const hq = $("hud-quality");
+    if (hq) {
+      hq.innerHTML = STREAM_PRESETS.map((p) => `<option value="${p.id}">${U.escapeHtml(p.label)}</option>`).join("");
+    }
+    const hqr = $("hq-res");
+    if (hqr) {
+      hqr.innerHTML = RES_OPTIONS.map((o) => `<option value="${o.value}">${U.escapeHtml(o.label)}</option>`).join("");
+    }
+  }
+
   async function bootstrap() {
+    populateQualitySelects();
     hydrateIcons();
-    renderPsPresets();
     renderMcpTools();
     renderDrawSwatches();
+    setupSidebarResizer();
+    setupFloatingHeaderObserver();
+    U.upgradeSelects(document);
+    U.attachScrollMasks(document);
 
     if (PREVIEW_SCENE) {
       initPreviewScene(PREVIEW_SCENE);
@@ -368,7 +531,7 @@
 
     try {
       const data = await rpc("get_bootstrap");
-      state.version = data.version || "4.0.0";
+      state.version = data.version || "4.0.1";
       state.config = data.config_public || {};
       state.localIps = data.local_ips || [];
       state.certFp = data.cert_fingerprint || "";
@@ -381,12 +544,14 @@
       state.activeRoomFilter = state.config.classroom_id || (roomList()[0] && roomList()[0].id) || "";
       $("app-version-pill").textContent = `v${state.version}`;
       setTheme(state.config.theme || "dark", false);
+      applySidebarState(state.config.sidebar_width || SIDEBAR_DEFAULT, !!state.config.sidebar_collapsed, false);
 
       const scaleIdx = Math.max(0, Math.min(3, Number(state.config.card_scale ?? 1)));
       $("grid-scale").value = String(scaleIdx);
       $("grid-scale-label").textContent = SCALE_LABELS[scaleIdx];
       $("student-grid").className = `student-grid ${SCALE_MAP[scaleIdx]}`;
       $("grid-sort").value = state.config.sort_mode || "natural";
+      U.syncSelect($("grid-sort"));
 
       if (!data.initialized) {
         $("setup-psk").value = genSecret();
@@ -397,9 +562,7 @@
         showAuth("login");
       }
       connectWs();
-      if (state.config.auto_update_check) {
-        checkUpdatesSilent();
-      }
+      if (state.config.auto_update_check) checkUpdatesSilent();
     } catch (e) {
       U.toast("Ошибка запуска", e.message, "error", 6000);
     }
@@ -411,7 +574,7 @@
     $("setup-form").classList.toggle("hidden", kind !== "setup");
     $("login-form").classList.toggle("hidden", kind !== "login");
     $("auth-title").textContent = kind === "setup" ? "Первичная настройка" : "Вход преподавателя";
-    $("auth-subtitle").textContent = `Classroom Manager v${state.version} · Liquid Glass Edition`;
+    $("auth-subtitle").textContent = `Classroom Manager v${state.version}, Liquid Glass Edition`;
     setTimeout(() => {
       const target = kind === "setup" ? $("setup-password") : $("login-password");
       if (target) target.focus();
@@ -422,9 +585,9 @@
     $("auth-gate").classList.add("hidden");
     $("app-shell").classList.remove("hidden");
     renderAll();
+    requestAnimationFrame(syncFloatingHeaderPadding);
   }
 
-  // CapsLock & password eye handlers
   document.addEventListener("keyup", (ev) => {
     const inp = ev.target;
     if (inp && inp.id && inp.type === "password" && ev.getModifierState) {
@@ -456,78 +619,72 @@
     if (!room) return showFormErr(errEl, "Укажите ID кабинета.");
     if (psk.length < 4) return showFormErr(errEl, "Ключ класса должен быть не короче 4 символов.");
 
-    const btn = $("setup-submit");
-    btn.classList.add("is-loading"); btn.disabled = true;
+    const btn = $("setup-submit"); btn.classList.add("is-loading"); btn.disabled = true;
     try {
-      const res = await rpc("setup_init", {
-        password: pw,
-        classroom_id: room,
-        class_secret: psk,
-        remember_login: $("setup-remember").checked,
-      });
+      const res = await rpc("setup_init", { password: pw, classroom_id: room, class_secret: psk, remember_login: $("setup-remember").checked });
       state.config = res.config_public;
       state.activeRoomFilter = room;
       enterApp();
       U.toast("Кабинет создан", `Готов к приёму ПК: ${room}`, "success");
-    } catch (err) {
-      showFormErr(errEl, err.message);
-    } finally {
-      btn.classList.remove("is-loading"); btn.disabled = false;
-    }
+    } catch (err) { showFormErr(errEl, err.message); }
+    finally { btn.classList.remove("is-loading"); btn.disabled = false; }
   });
 
   $("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const errEl = $("login-error");
-    errEl.classList.add("hidden");
-    const btn = $("login-submit");
-    btn.classList.add("is-loading"); btn.disabled = true;
+    const errEl = $("login-error"); errEl.classList.add("hidden");
+    const btn = $("login-submit"); btn.classList.add("is-loading"); btn.disabled = true;
     try {
-      const res = await rpc("login", {
-        password: $("login-password").value,
-        remember_login: $("login-remember").checked,
-      });
+      const res = await rpc("login", { password: $("login-password").value, remember_login: $("login-remember").checked });
       if (res.config_public) state.config = res.config_public;
       enterApp();
     } catch (err) {
       showFormErr(errEl, err.message || "Неверный пароль");
       const card = qs(".auth-card");
       card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
-    } finally {
-      btn.classList.remove("is-loading"); btn.disabled = false;
-    }
+    } finally { btn.classList.remove("is-loading"); btn.disabled = false; }
   });
 
-  function showFormErr(el, msg) {
-    el.textContent = msg;
-    el.classList.remove("hidden");
-  }
+  function showFormErr(el, msg) { el.textContent = msg; el.classList.remove("hidden"); }
 
   // ================= RENDERING =================
   function renderAll() {
     renderRooms();
     renderConnPod();
     renderGrid(true);
+    renderSavedCommands();
     updateCounts();
     populateTargetSelects();
     renderDiagCards();
     renderMcpInfo();
     renderDemoBtn();
+    requestAnimationFrame(syncFloatingHeaderPadding);
+  }
+
+  function shortRoomCode(label) {
+    const clean = String(label || "").trim();
+    if (clean.length <= 3) return clean.toUpperCase();
+    return clean.slice(0, 3).toUpperCase();
   }
 
   function renderRooms() {
     const wrap = $("room-pills");
+    if (!wrap) return;
     const rooms = roomList();
     const allStudents = Array.from(state.students.values());
     const allOnline = allStudents.filter((s) => s.online).length;
 
-    const pillHtml = (id, label, online, total, active, canDel) => `
-      <div class="room-pill${active ? " active" : ""}" data-room="${U.escapeHtml(id)}" role="button" tabindex="0">
-        <span class="room-pill-name">${U.escapeHtml(label)}</span>
-        <span class="room-pill-count">${online}/${total}</span>
-        ${canDel ? `<span class="room-del" data-del-room="${U.escapeHtml(id)}" title="Удалить кабинет">${U.icon("x", 12)}</span>` : ""}
-      </div>
-    `;
+    const pillHtml = (id, label, online, total, active, canDel) => {
+      const shown = state.sidebarCollapsed ? (id === "__ALL_ROOMS__" ? "Все" : shortRoomCode(label)) : label;
+      const tip = `${label} (${online} онлайн из ${total})`;
+      return `
+        <div class="room-pill${active ? " active" : ""}${canDel ? " has-del" : ""}" data-room="${U.escapeHtml(id)}" role="button" tabindex="0" title="${U.escapeHtml(tip)}">
+          <span class="room-pill-name">${U.escapeHtml(shown)}</span>
+          <span class="room-pill-count">${online}/${total}</span>
+          ${canDel ? `<span class="room-del" data-del-room="${U.escapeHtml(id)}" title="Удалить кабинет">${U.icon("x", 12)}</span>` : ""}
+        </div>
+      `;
+    };
 
     let html = "";
     if (rooms.length > 1) {
@@ -544,11 +701,7 @@
     qsa(".room-pill", wrap).forEach((el) => {
       el.addEventListener("click", (e) => {
         const delBtn = e.target.closest("[data-del-room]");
-        if (delBtn) {
-          e.stopPropagation();
-          onDeleteRoom(delBtn.dataset.delRoom);
-          return;
-        }
+        if (delBtn) { e.stopPropagation(); onDeleteRoom(delBtn.dataset.delRoom); return; }
         const rid = el.dataset.room;
         state.activeRoomFilter = rid;
         if (rid !== "__ALL_ROOMS__") {
@@ -562,9 +715,17 @@
       });
     });
 
-    $("room-heading").textContent = state.activeRoomFilter === "__ALL_ROOMS__"
-      ? "Экраны всех кабинетов"
-      : `Экраны класса · ${activeRoomObj().name || activeRoomObj().id}`;
+    const badge = $("room-heading-badge");
+    if (state.activeRoomFilter === "__ALL_ROOMS__") {
+      $("room-heading").textContent = "Экраны всех кабинетов";
+      if (badge) badge.classList.add("hidden");
+    } else {
+      $("room-heading").textContent = "Экраны класса";
+      if (badge) {
+        badge.textContent = activeRoomObj().name || activeRoomObj().id;
+        badge.classList.remove("hidden");
+      }
+    }
   }
 
   function renderConnPod() {
@@ -595,13 +756,9 @@
 
   function cardBadgesHtml(s) {
     let b = "";
-    if (!s.online) {
-      b += `<span class="badge badge-offline">OFFLINE</span>`;
-    } else if (s.locked) {
-      b += `<span class="badge badge-ban">БЛОК</span>`;
-    } else {
-      b += `<span class="badge badge-online">ONLINE</span>`;
-    }
+    if (!s.online) b += `<span class="badge badge-offline">OFFLINE</span>`;
+    else if (s.locked) b += `<span class="badge badge-ban">БЛОК</span>`;
+    else b += `<span class="badge badge-online">ONLINE</span>`;
     const monCount = Array.isArray(s.monitors) ? s.monitors.length : 0;
     if (s.online && monCount >= 2) {
       const idx = s.active_monitor > 0 ? s.active_monitor : 1;
@@ -622,11 +779,10 @@
         <canvas data-cid="${U.escapeHtml(s.client_id)}" width="480" height="270"></canvas>
         ${(!s.online) ? `<div class="pc-screen-lock-veil" style="color:var(--text-muted);background:rgba(8,12,24,0.82);">${U.icon("monitor", 24)}<span style="margin-top:4px;">Нет подключения</span></div>` : ""}
         ${(s.online && s.locked) ? `<div class="pc-screen-lock-veil">${U.icon("lock", 24)}<span>ЗАБЛОКИРОВАНО</span></div>` : ""}
-        ${s.online ? `<div class="pc-hover-open">Открыть экран ↗</div>` : ""}
       </div>
       <div class="pc-foot">
         <div class="pc-meta">
-          <div class="pc-user">${U.escapeHtml(s.username || "user")} @ ${U.escapeHtml(s.ip || "—")}</div>
+          <div class="pc-user">${U.escapeHtml(s.username || "user")} @ ${U.escapeHtml(s.ip || "нет IP")}</div>
           <div class="pc-win" title="${U.escapeHtml(s.active_window || "")}">${U.escapeHtml(s.active_window || (s.online ? "Рабочий стол" : "Офлайн"))}</div>
           ${(verTxt || pingTxt) ? `<div class="pc-ver-ping"><span>${U.escapeHtml(verTxt)}</span><span>${U.escapeHtml(pingTxt)}</span></div>` : ""}
         </div>
@@ -660,13 +816,10 @@
         card.className = "pc-card";
         card.dataset.flipKey = s.client_id;
         card.draggable = true;
-        card.style.animationDelay = `${Math.min(idx * 28, 260)}ms`;
+        card.style.animationDelay = `${Math.min(idx * 24, 220)}ms`;
         card.innerHTML = buildCardHtml(s);
         bindCardEvents(card, s.client_id);
       } else {
-        // Keep canvas intact if online frame already rendered — update only metadata/badges
-        card.classList.toggle("is-locked", s.online && s.locked);
-        card.classList.toggle("is-offline", !s.online);
         const badges = qs(".pc-badges", card);
         if (badges) badges.innerHTML = cardBadgesHtml(s);
         const winEl = qs(".pc-win", card);
@@ -683,6 +836,7 @@
     if (withFlip) U.animateFlip(grid, ".pc-card", prev);
     if (PREVIEW_SCENE) paintAllPreviewCanvases();
     updateCounts();
+    U.updateScrollFeather($("grid-scroll"));
   }
 
   function renderCardInPlace(s) {
@@ -715,39 +869,34 @@
   }
 
   function bindCycleBtn(card, cid) {
-    const monBtn = qs(`[data-cycle-mon]`, card);
-    if (monBtn) {
-      monBtn.onclick = async (e) => {
-        e.stopPropagation();
-        monBtn.disabled = true;
-        try {
-          const res = await rpc("cycle_monitor", { client_id: cid });
-          const st = state.students.get(cid);
-          if (st && res.active_monitor) {
-            st.active_monitor = res.active_monitor;
-            renderCardInPlace(st);
-            U.toast("Экран переключён", `${st.label}: Экран ${res.active_monitor}`, "info", 1800);
-          }
-        } catch (err) {
-          U.toast("Ошибка", err.message, "error");
-        } finally {
-          monBtn.disabled = false;
+    const monBtn = qs("[data-cycle-mon]", card);
+    if (!monBtn) return;
+    monBtn.onclick = async (e) => {
+      e.stopPropagation();
+      monBtn.disabled = true;
+      try {
+        const res = await rpc("cycle_monitor", { client_id: cid });
+        const st = state.students.get(cid);
+        if (st && res.active_monitor) {
+          st.active_monitor = res.active_monitor;
+          renderCardInPlace(st);
+          U.toast("Экран переключён", `${st.label}: Экран ${res.active_monitor}`, "info", 1800);
         }
-      };
-    }
+      } catch (err) { U.toast("Ошибка", err.message, "error"); }
+      finally { monBtn.disabled = false; }
+    };
   }
 
   function bindCardActionButtons(card, cid) {
-    const openBtn = qs(`[data-card-open]`, card);
+    const openBtn = qs("[data-card-open]", card);
     if (openBtn) openBtn.onclick = (e) => { e.stopPropagation(); openRemoteHud(cid); };
-    const lockBtn = qs(`[data-card-lock]`, card);
+    const lockBtn = qs("[data-card-lock]", card);
     if (lockBtn) lockBtn.onclick = (e) => {
       e.stopPropagation();
       const s = state.students.get(cid);
-      if (!s) return;
-      toggleLock([cid], !s.locked);
+      if (s) toggleLock([cid], !s.locked);
     };
-    const remBtn = qs(`[data-card-remove]`, card);
+    const remBtn = qs("[data-card-remove]", card);
     if (remBtn) remBtn.onclick = (e) => { e.stopPropagation(); removeKnownStudent(cid); };
   }
 
@@ -758,15 +907,12 @@
     card.addEventListener("click", () => {
       const s = state.students.get(cid);
       if (s && s.online) openRemoteHud(cid);
-      else U.toast("ПК офлайн", "Компьютер сейчас не в сети. ПКМ → Удалить из списка.", "info", 2600);
+      else U.toast("ПК офлайн", "Нажмите правой кнопкой мыши, чтобы удалить из списка.", "info", 2600);
     });
-
     card.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       openContextMenuForStudent(e.clientX, e.clientY, cid);
     });
-
-    // HTML5 Drag-and-Drop Reordering
     card.addEventListener("dragstart", (e) => {
       state.dragCid = cid;
       card.classList.add("dragging");
@@ -777,10 +923,7 @@
       qsa(".pc-card").forEach((c) => c.classList.remove("dragging", "drag-over"));
     });
     card.addEventListener("dragover", (e) => {
-      if (state.dragCid && state.dragCid !== cid) {
-        e.preventDefault();
-        card.classList.add("drag-over");
-      }
+      if (state.dragCid && state.dragCid !== cid) { e.preventDefault(); card.classList.add("drag-over"); }
     });
     card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
     card.addEventListener("drop", (e) => {
@@ -794,33 +937,44 @@
       if (fromIdx < 0 || toIdx < 0) return;
       order.splice(fromIdx, 1);
       order.splice(toIdx, 0, src);
-      if (state.config) {
-        state.config.card_order = order;
-        state.config.sort_mode = "custom";
-      }
+      if (state.config) { state.config.card_order = order; state.config.sort_mode = "custom"; }
       $("grid-sort").value = "custom";
+      U.syncSelect($("grid-sort"));
       renderGrid(true);
       rpc("save_settings", { patch: { card_order: order, sort_mode: "custom" } }).catch(() => {});
     });
   }
 
-  // ================= CONTEXT MENU =================
-  function hideCtxMenu() {
-    $("ctx-menu").classList.add("hidden");
-  }
-  document.addEventListener("click", (e) => { if (!e.target.closest("#ctx-menu") && !e.target.closest("#btn-protect-menu") && !e.target.closest("#btn-power-menu")) hideCtxMenu(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtxMenu(); });
+  // ================= CONTEXT MENU & SAVED COMMANDS QUICK-RUN =================
+  function hideCtxMenu() { $("ctx-menu").classList.add("hidden"); }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#ctx-menu") && !e.target.closest("#btn-protect-menu") && !e.target.closest("#btn-power-menu") && !e.target.closest("#btn-saved-cmds-menu") && !e.target.closest("#btn-ps-presets-menu")) {
+      hideCtxMenu();
+    }
+    if (!e.target.closest("#hud-quality-pop") && !e.target.closest("#hud-quality-gear")) {
+      const pop = $("hud-quality-pop");
+      if (pop) pop.classList.add("hidden");
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      hideCtxMenu();
+      const pop = $("hud-quality-pop");
+      if (pop) pop.classList.add("hidden");
+    }
+  });
 
   function showCtxMenu(x, y, items) {
     const menu = $("ctx-menu");
-    menu.innerHTML = items.map((it) => {
+    menu.innerHTML = items.map((it, idx) => {
       if (it.sep) return '<div class="ctx-sep"></div>';
-      return `<button type="button" class="ctx-item${it.danger ? " danger" : ""}" data-ctx-idx="${items.indexOf(it)}">${U.icon(it.icon || "info", 15)}<span>${U.escapeHtml(it.label)}</span></button>`;
+      if (it.heading) return `<div class="section-label" style="padding:5px 11px 2px;">${U.escapeHtml(it.heading)}</div>`;
+      return `<button type="button" class="ctx-item${it.danger ? " danger" : ""}" data-ctx-idx="${idx}">${U.icon(it.icon || "info", 15)}<span>${U.escapeHtml(it.label)}</span></button>`;
     }).join("");
     menu.classList.remove("hidden");
     const rect = menu.getBoundingClientRect();
-    menu.style.left = `${Math.min(x, window.innerWidth - rect.width - 10)}px`;
-    menu.style.top = `${Math.min(y, window.innerHeight - rect.height - 10)}px`;
+    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 10))}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 10))}px`;
     qsa(".ctx-item", menu).forEach((b) => {
       b.addEventListener("click", () => {
         hideCtxMenu();
@@ -841,11 +995,20 @@
       ]);
       return;
     }
+    const cmds = savedCommands();
+    const cmdItems = cmds.length
+      ? [{ sep: true }, { heading: "Сохранённые команды" }, ...cmds.slice(0, 8).map((c) => ({
+          label: c.name,
+          icon: "zap",
+          onClick: () => executeQuickCommand([cid], c, s.label),
+        }))]
+      : [];
     showCtxMenu(x, y, [
       { label: "Управление экраном", icon: "maximize", onClick: () => openRemoteHud(cid) },
       { label: s.locked ? "Разбанить экран" : "Забанить экран", icon: s.locked ? "unlock" : "lock", danger: !s.locked, onClick: () => toggleLock([cid], !s.locked) },
       { label: "Сообщение на экран", icon: "message", onClick: () => promptSendMessage([cid], s.label) },
-      { label: "Отправить файл...", icon: "upload", onClick: () => quickPickAndSend([cid]) },
+      { label: "Отправить файл", icon: "upload", onClick: () => quickPickAndSend([cid]) },
+      ...cmdItems,
       { sep: true },
       { label: "Переименовать ПК", icon: "pen", onClick: () => promptRenameStudent(s) },
       { label: "Инфо о системе и версия", icon: "info", onClick: () => showSystemInfoModal(s) },
@@ -859,21 +1022,26 @@
     ]);
   }
 
+  async function executeQuickCommand(ids, cmd, scopeName) {
+    if (!ids.length) return U.toast("Нет ПК онлайн", "В выбранном кабинете нет активных компьютеров.", "warning");
+    try {
+      U.toast("Запуск команды", `${cmd.name} (${scopeName}, ${ids.length} ПК)`, "info", 2200);
+      const res = await rpc("run_powershell", { client_ids: ids, script: cmd.script });
+      renderPsResults(res.results || {});
+      U.toast("Команда выполнена", `${cmd.name}: ответили ${Object.keys(res.results || {}).length} ПК`, "success", 3200);
+    } catch (e) { U.toast("Ошибка команды", e.message, "error"); }
+  }
+
   // ================= ACTIONS =================
   async function toggleLock(ids, lock) {
     if (!ids.length) return U.toast("Нет ПК онлайн", "В выбранном кабинете нет активных компьютеров.", "warning");
     try {
       await rpc(lock ? "lock_students" : "unlock_students", { client_ids: ids });
-      ids.forEach((id) => {
-        const s = state.students.get(id);
-        if (s) { s.locked = lock; renderCardInPlace(s); }
-      });
+      ids.forEach((id) => { const s = state.students.get(id); if (s) { s.locked = lock; renderCardInPlace(s); } });
       updateCounts();
       if (state.hud.open && ids.includes(state.hud.cid)) updateHudHeader();
       U.toast(lock ? "Экраны заблокированы" : "Блокировка снята", `Обработано ПК: ${ids.length}`, lock ? "warning" : "success", 2600);
-    } catch (e) {
-      U.toast("Ошибка", e.message, "error");
-    }
+    } catch (e) { U.toast("Ошибка", e.message, "error"); }
   }
 
   async function setRestrictions(ids, enabled) {
@@ -881,15 +1049,13 @@
     try {
       await rpc("set_restrictions", { client_ids: ids, enabled });
       U.toast("Политика Windows обновлена", `${enabled ? "Запрещены" : "Разрешены"} Параметры и Диспетчер задач (${ids.length} ПК)`, "success");
-    } catch (e) {
-      U.toast("Ошибка", e.message, "error");
-    }
+    } catch (e) { U.toast("Ошибка", e.message, "error"); }
   }
 
   async function confirmAndPower(ids, action, scopeName) {
     if (!ids.length) return U.toast("Нет ПК онлайн", "", "warning");
     const delay = Number((state.config && state.config.power_countdown_seconds) ?? 20);
-    const actRu = action === "shutdown" ? "выключить" : action === "reboot" ? "перезагрузить" : "заблокировать сеанс";
+    const actRu = action === "shutdown" ? "выключить" : "перезагрузить";
     const ok = await U.confirmModal({
       title: action === "shutdown" ? "Выключение ПК" : "Перезагрузка ПК",
       message: `Вы точно хотите ${actRu} (${ids.length} ПК, область: ${scopeName})?\nНа экранах учеников появится таймер отмены: ${delay} сек.`,
@@ -899,16 +1065,14 @@
     if (!ok) return;
     try {
       await rpc("power_action", { client_ids: ids, action, delay });
-      U.toast("Команда отправлена", `${scopeName}: ${ids.length} ПК · таймер ${delay} сек`, "warning");
-    } catch (e) {
-      U.toast("Ошибка", e.message, "error");
-    }
+      U.toast("Команда отправлена", `${scopeName}: ${ids.length} ПК, таймер ${delay} сек`, "warning");
+    } catch (e) { U.toast("Ошибка", e.message, "error"); }
   }
 
   async function promptSendMessage(ids, scopeName) {
     if (!ids.length) return U.toast("Нет ПК онлайн", "", "warning");
     await U.openModal({
-      title: `Сообщение · ${scopeName}`,
+      title: `Сообщение: ${scopeName}`,
       iconName: "message",
       bodyHtml: `
         <div class="field-group"><label>Заголовок</label><input id="m-title" class="input" value="Сообщение от учителя" /></div>
@@ -919,15 +1083,14 @@
         { label: "Отправить", cls: "btn-primary", icon: "send", onClick: async ({ card, close, btn }) => {
           const text = qs("#m-text", card).value.trim();
           const title = qs("#m-title", card).value.trim() || "Сообщение от учителя";
-          if (!text) { U.toast("Пусто", "Введите текст сообщения", "warning"); return; }
+          if (!text) return U.toast("Пусто", "Введите текст сообщения", "warning");
           btn.classList.add("is-loading"); btn.disabled = true;
           try {
             await rpc("send_message", { client_ids: ids, title, text });
             U.toast("Сообщение отправлено", `Доставлено: ${ids.length} ПК`, "success");
             close(true);
-          } catch (e) {
-            U.toast("Ошибка", e.message, "error");
-          } finally { btn.classList.remove("is-loading"); btn.disabled = false; }
+          } catch (e) { U.toast("Ошибка", e.message, "error"); }
+          finally { btn.classList.remove("is-loading"); btn.disabled = false; }
         }},
       ],
     });
@@ -976,7 +1139,7 @@
     try {
       const res = await rpc("ping_student", { client_id: s.client_id });
       const rtt = res.result && res.result.data && res.result.data.rtt_ms;
-      U.toast(`Пинг · ${s.label}`, rtt != null ? `Задержка: ${rtt} мс` : "Ответ получен", "success", 2600);
+      U.toast(`Пинг (${s.label})`, rtt != null ? `Задержка: ${rtt} мс` : "Ответ получен", "success", 2600);
     } catch (e) { U.toast("Ошибка пинга", e.message, "error"); }
   }
 
@@ -985,14 +1148,14 @@
       const res = await rpc("get_system_info", { client_id: s.client_id });
       const d = (res.result && res.result.data) || {};
       U.alertModal({
-        title: `Система · ${s.label}`,
+        title: `Система (${s.label})`,
         message:
           `Версия агента: v${d.app_version || s.app_version || "неизвестно"}\n` +
           `ОС: ${d.os_info || s.os_info}\n` +
           `Пользователь: ${d.username || s.username}\n` +
           `IP: ${s.ip}\n` +
           `Кабинет: ${s.classroom_id}\n` +
-          `Активное окно: ${d.active_window || s.active_window || "—"}`,
+          `Активное окно: ${d.active_window || s.active_window || "нет данных"}`,
       });
     } catch (e) { U.toast("Ошибка", e.message, "error"); }
   }
@@ -1014,7 +1177,7 @@
     U.toast("Файлы добавлены", `Выбрано: ${state.queuedFiles.length}`, "info");
   }
 
-  // ================= DEMO BROADCAST =================
+  // ================= DEMO BROADCAST MODAL =================
   function renderDemoBtn() {
     const btn = $("btn-demo-toggle");
     const lbl = $("demo-btn-label");
@@ -1033,10 +1196,13 @@
     const online = Array.from(state.students.values()).filter((s) => s.online);
     const cfg = state.config || {};
     const curSet = new Set(state.demoTargets || online.map((s) => s.client_id));
+    const curW = String(snapWidth(cfg.demo_width ?? 1920));
+    const curFps = String(Math.round(Number(cfg.demo_fps || 30)));
+    const curQ = Number(cfg.demo_quality || 88);
 
     await U.openModal({
       title: "Настройка демонстрации экрана",
-      subtitle: "Трансляция экрана учителя на весь класс или выбранные ПК",
+      subtitle: "Курсор преподавателя передаётся автоматически на все выбранные ПК",
       iconName: "cast",
       wide: true,
       bodyHtml: `
@@ -1046,26 +1212,26 @@
             <select id="dm-mon" class="select">${mons.map((m) => `<option value="${m.index}" ${Number(cfg.demo_monitor || 1) === m.index ? "selected" : ""}>Монитор ${m.index} (${m.width}×${m.height})</option>`).join("")}</select>
           </div>
           <div class="field-group">
-            <label>Плавность (FPS)</label>
-            <select id="dm-fps" class="select">
-              <option value="15">15 FPS (эконом)</option>
-              <option value="30" ${Number(cfg.demo_fps || 15) === 30 ? "selected" : ""}>30 FPS (плавно)</option>
-              <option value="60" ${Number(cfg.demo_fps || 15) === 60 ? "selected" : ""}>60 FPS (ультра)</option>
-            </select>
+            <label>Разрешение (Ширина × Высота)</label>
+            <select id="dm-width" class="select">${RES_OPTIONS.map((o) => `<option value="${o.value}" ${curW === o.value ? "selected" : ""}>${U.escapeHtml(o.label)}</option>`).join("")}</select>
           </div>
         </div>
         <div class="field-row-2">
           <div class="field-group">
-            <label>Разрешение</label>
-            <select id="dm-width" class="select">
-              <option value="1280" ${Number(cfg.demo_width || 1920) === 1280 ? "selected" : ""}>1280 px (HD)</option>
-              <option value="1920" ${Number(cfg.demo_width || 1920) === 1920 ? "selected" : ""}>1920 px (Full HD)</option>
+            <label>Частота кадров (FPS)</label>
+            <select id="dm-fps" class="select">
+              <option value="60" ${curFps === "60" ? "selected" : ""}>60 FPS (максимум)</option>
+              <option value="45" ${curFps === "45" ? "selected" : ""}>45 FPS</option>
+              <option value="30" ${curFps === "30" ? "selected" : ""}>30 FPS (плавно)</option>
+              <option value="15" ${curFps === "15" ? "selected" : ""}>15 FPS (эконом)</option>
             </select>
           </div>
-          <div class="field-group" style="justify-content:flex-end;">
-            <label class="check-row"><input id="dm-fs" type="checkbox" ${cfg.demo_fullscreen !== false ? "checked" : ""} /><span>Открывать у учеников на весь экран</span></label>
+          <div class="field-group">
+            <div class="row-between"><label>Чёткость JPEG</label><b id="dm-q-val" class="mono">${curQ}%</b></div>
+            <input id="dm-q" class="slider" type="range" min="65" max="95" step="1" value="${curQ}" style="margin-top:8px;" />
           </div>
         </div>
+        <label class="check-row"><input id="dm-fs" type="checkbox" ${cfg.demo_fullscreen !== false ? "checked" : ""} /><span>Открывать у учеников на весь экран</span></label>
         <div class="field-group">
           <div class="row-between"><label>Получатели (${online.length} онлайн)</label>
             <div class="row-gap"><button type="button" class="btn btn-ghost btn-sm" id="dm-all">Все</button><button type="button" class="btn btn-ghost btn-sm" id="dm-none">Никого</button></div>
@@ -1076,8 +1242,9 @@
         </div>
       `,
       onMount: ({ card }) => {
-        qs("#dm-all", card).onclick = () => qsa("[data-dm-pc]", card).forEach((c) => c.checked = true);
-        qs("#dm-none", card).onclick = () => qsa("[data-dm-pc]", card).forEach((c) => c.checked = false);
+        qs("#dm-q", card).oninput = (e) => { qs("#dm-q-val", card).textContent = `${e.target.value}%`; };
+        qs("#dm-all", card).onclick = () => qsa("[data-dm-pc]", card).forEach((c) => { c.checked = true; });
+        qs("#dm-none", card).onclick = () => qsa("[data-dm-pc]", card).forEach((c) => { c.checked = false; });
       },
       buttons: [
         ...(state.demoActive ? [{ label: "Остановить", cls: "btn-danger", icon: "stop", onClick: async ({ close }) => {
@@ -1088,17 +1255,20 @@
           const picked = qsa("[data-dm-pc]", card).filter((c) => c.checked).map((c) => c.dataset.dmPc);
           if (!picked.length && online.length) return U.toast("Выберите ПК", "Отметьте хотя бы один компьютер.", "warning");
           const allChecked = picked.length === online.length;
+          const fps = Number(qs("#dm-fps", card).value);
+          const width = Number(qs("#dm-width", card).value);
+          const quality = Number(qs("#dm-q", card).value);
           btn.classList.add("is-loading"); btn.disabled = true;
           try {
             await rpc("start_demo", {
               monitor: Number(qs("#dm-mon", card).value),
-              fps: Number(qs("#dm-fps", card).value),
-              width: Number(qs("#dm-width", card).value),
+              fps, width, quality,
               fullscreen: qs("#dm-fs", card).checked,
               target_ids: allChecked ? null : picked,
             });
             state.demoActive = true;
             state.demoTargets = allChecked ? null : picked;
+            if (state.config) { state.config.demo_fps = fps; state.config.demo_width = width; state.config.demo_quality = quality; }
             renderDemoBtn();
             U.toast("Демонстрация активна", allChecked ? "Весь класс" : `Выбрано ПК: ${picked.length}`, "success");
             close(true);
@@ -1117,7 +1287,6 @@
       iconName: "plus",
       bodyHtml: `
         <div class="field-group"><label>ID кабинета</label><input id="ar-id" class="input" placeholder="LAB-102" /></div>
-        <div class="field-group"><label>Название (необязательно)</label><input id="ar-name" class="input" placeholder="VR-студия №2" /></div>
         <div class="field-group"><label>Ключ класса (PSK)</label>
           <div class="copy-row"><input id="ar-sec" class="input mono" value="${genSecret()}" /><button type="button" id="ar-gen" class="btn btn-sm">Новый</button></div>
         </div>
@@ -1127,11 +1296,10 @@
         { label: "Отмена" },
         { label: "Добавить", cls: "btn-primary", icon: "plus", onClick: async ({ card, close }) => {
           const id = qs("#ar-id", card).value.trim();
-          const name = qs("#ar-name", card).value.trim() || id;
           const secret = qs("#ar-sec", card).value.trim();
           if (!id || secret.length < 4) return U.toast("Проверьте поля", "Нужен ID и ключ от 4 символов.", "warning");
           try {
-            const res = await rpc("add_room", { id, name, secret });
+            const res = await rpc("add_room", { id, secret });
             state.config = res.config_public;
             state.activeRoomFilter = id;
             renderAll();
@@ -1160,7 +1328,12 @@
     } catch (e) { U.toast("Ошибка", e.message, "error"); }
   }
 
-  // ================= SETTINGS MODAL + LIVE BAN PREVIEW =================
+  // ================= SETTINGS MODAL + PRESETS + LIVE BAN PREVIEW =================
+  function hexToRgb(h) {
+    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(h || "");
+    return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+  }
+
   function updateBanPreview(card) {
     const title = (qs("#set-lock-title", card).value || "ЭКРАН ЗАБЛОКИРОВАН").trim();
     const msg = (qs("#set-lock-msg", card).value || "").trim();
@@ -1169,20 +1342,14 @@
     const ic = qs("#ban-preview-icon", card);
     const tEl = qs("#ban-preview-title", card);
     const mEl = qs("#ban-preview-msg", card);
-
     const rgb = hexToRgb(color) || [255, 69, 58];
     box.style.background = `radial-gradient(circle at 50% 42%, rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.28) 0%, #05070E 68%)`;
-    ic.style.borderColor = color;
-    ic.style.color = color;
+    ic.style.borderColor = color; ic.style.color = color;
     ic.style.background = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.18)`;
     ic.style.boxShadow = `0 0 28px rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.45)`;
-
     tEl.textContent = title;
-    // Adaptive font sizing so arbitrarily long ban titles always fit cleanly
     const len = title.length;
-    const fz = len <= 16 ? 26 : len <= 26 ? 21 : len <= 42 ? 17 : len <= 68 ? 14 : 12;
-    tEl.style.fontSize = `${fz}px`;
-
+    tEl.style.fontSize = `${len <= 16 ? 26 : len <= 26 ? 21 : len <= 42 ? 17 : len <= 68 ? 14 : 12}px`;
     mEl.textContent = msg;
     mEl.style.display = msg ? "inline-block" : "none";
     mEl.style.borderColor = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.50)`;
@@ -1190,20 +1357,21 @@
     mEl.style.color = color;
   }
 
-  function hexToRgb(h) {
-    const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(h || "");
-    return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
-  }
-
   async function openSettingsModal() {
     const c = state.config || {};
     const ptrCol = c.pointer_color || "#FF2E93";
     const drawCol = c.draw_color || "#FF2E93";
     const lockCol = c.lock_color || "#FF453A";
+    const curW = snapWidth(c.live_width ?? 1920);
+    const curFps = Math.round(Number(c.live_fps ?? 60));
+    const curQ = Number(c.live_quality ?? 86);
+    const curDemoW = snapWidth(c.demo_width ?? 1920);
+    const curDemoFps = Math.round(Number(c.demo_fps ?? 30));
+    const curDemoQ = Number(c.demo_quality ?? 88);
 
     await U.openModal({
       title: "Настройки Classroom Manager",
-      subtitle: `Версия v${state.version} · Настройки применяются мгновенно`,
+      subtitle: `Версия v${state.version}, все изменения применяются мгновенно`,
       iconName: "settings",
       wide: true,
       bodyHtml: `
@@ -1222,8 +1390,8 @@
               <label>Рисование на экране (по умолчанию)</label>
               <div class="row-gap">
                 <input id="set-draw-color" type="color" class="color-dot-input" value="${drawCol}" />
-                <label class="hud-mini-field"><span>Шлейф (с)</span><input id="set-draw-fade" class="input mono" type="number" step="0.5" min="0.5" max="10" style="width:74px;min-height:32px;" value="${c.draw_fade_seconds ?? 2.0}" /></label>
-                <label class="hud-mini-field"><span>Толщ.</span><input id="set-draw-w" class="input mono" type="number" min="2" max="16" style="width:62px;min-height:32px;" value="${c.draw_width ?? 5}" /></label>
+                <label class="hud-mini-field"><span>Шлейф (с)</span><input id="set-draw-fade" class="input mono toolbar-input" type="number" step="0.5" min="0.5" max="10" style="width:74px;" value="${c.draw_fade_seconds ?? 2.0}" /></label>
+                <label class="hud-mini-field"><span>Толщ.</span><input id="set-draw-w" class="input mono toolbar-input" type="number" min="2" max="16" style="width:62px;" value="${c.draw_width ?? 5}" /></label>
               </div>
             </div>
           </div>
@@ -1246,23 +1414,58 @@
         </div>
 
         <div class="settings-sec">
-          <div class="section-label">Видеопоток (до 60 FPS) и питание</div>
-          <div class="field-row-2">
-            <div class="field-group"><label>Live FPS при управлении (5–60)</label><input id="set-live-fps" class="input mono" type="number" min="5" max="60" value="${c.live_fps ?? 30}" /></div>
-            <div class="field-group"><label>Таймер перед выключением / ребутом (с)</label><input id="set-power-cd" class="input mono" type="number" min="0" max="120" value="${c.power_countdown_seconds ?? 20}" /></div>
+          <div class="section-label">Готовые пресеты качества и 60 FPS</div>
+          <div class="preset-grid" id="set-preset-grid">
+            ${STREAM_PRESETS.map((p) => `<button type="button" class="preset-card${p.width === curW && p.fps === curFps ? " active" : ""}" data-preset-id="${p.id}"><b>${U.escapeHtml(p.title)}</b><span>${U.escapeHtml(p.res)}, ${p.fps} FPS</span></button>`).join("")}
+          </div>
+          <div class="field-row-2 mt-8">
+            <div class="field-group">
+              <label>Просмотр ученика (Ширина × Высота)</label>
+              <select id="set-live-w" class="select">${RES_OPTIONS.map((o) => `<option value="${o.value}" ${String(curW) === o.value ? "selected" : ""}>${U.escapeHtml(o.label)}</option>`).join("")}</select>
+            </div>
+            <div class="field-group">
+              <label>Частота кадров (просмотр)</label>
+              <select id="set-live-fps" class="select">
+                <option value="60" ${curFps === 60 ? "selected" : ""}>60 FPS (максимум)</option>
+                <option value="45" ${curFps === 45 ? "selected" : ""}>45 FPS</option>
+                <option value="30" ${curFps === 30 ? "selected" : ""}>30 FPS</option>
+                <option value="20" ${curFps === 20 ? "selected" : ""}>20 FPS</option>
+                <option value="15" ${curFps === 15 ? "selected" : ""}>15 FPS (эконом)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group">
+            <div class="row-between"><label>Чёткость JPEG (просмотр)</label><b id="set-live-q-val" class="mono">${curQ}%</b></div>
+            <input id="set-live-q" class="slider" type="range" min="60" max="96" step="2" value="${curQ}" />
           </div>
           <div class="field-row-2">
-            <div class="field-group"><label>Ширина Live-кадра (px)</label><input id="set-live-w" class="input mono" type="number" min="640" max="3840" value="${c.live_width ?? 1920}" /></div>
-            <div class="field-group"><label>Качество JPEG (40–95%)</label><input id="set-live-q" class="input mono" type="number" min="40" max="95" value="${c.live_quality ?? 85}" /></div>
+            <div class="field-group">
+              <label>Демонстрация учителя (Ширина × Высота)</label>
+              <select id="set-demo-w" class="select">${RES_OPTIONS.map((o) => `<option value="${o.value}" ${String(curDemoW) === o.value ? "selected" : ""}>${U.escapeHtml(o.label)}</option>`).join("")}</select>
+            </div>
+            <div class="field-group">
+              <label>FPS демонстрации</label>
+              <select id="set-demo-fps" class="select">
+                <option value="60" ${curDemoFps === 60 ? "selected" : ""}>60 FPS (максимум)</option>
+                <option value="45" ${curDemoFps === 45 ? "selected" : ""}>45 FPS</option>
+                <option value="30" ${curDemoFps === 30 ? "selected" : ""}>30 FPS (плавно)</option>
+                <option value="15" ${curDemoFps === 15 ? "selected" : ""}>15 FPS (эконом)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group">
+            <div class="row-between"><label>Чёткость демонстрации</label><b id="set-demo-q-val" class="mono">${curDemoQ}%</b></div>
+            <input id="set-demo-q" class="slider" type="range" min="65" max="95" step="1" value="${curDemoQ}" />
           </div>
         </div>
 
         <div class="settings-sec">
-          <div class="section-label">Сеть, вход и автообновление</div>
+          <div class="section-label">Сеть, питание, вход и автообновление</div>
           <div class="field-row-2">
             <div class="field-group"><label>TCP-порт сервера</label><input id="set-tcp" class="input mono" type="number" value="${c.tcp_port ?? 45455}" /></div>
             <div class="field-group"><label>UDP-порт автопоиска</label><input id="set-udp" class="input mono" type="number" value="${c.discovery_port ?? 45454}" /></div>
           </div>
+          <div class="field-group"><label>Таймер перед выключением / ребутом (сек)</label><input id="set-power-cd" class="input mono" type="number" min="0" max="120" value="${c.power_countdown_seconds ?? 20}" /></div>
           <label class="check-row"><input id="set-remember" type="checkbox" ${c.remember_login ? "checked" : ""} /><span>Запомнить вход учителя на этом ПК</span></label>
           <label class="check-row"><input id="set-autoupd" type="checkbox" ${c.auto_update_check !== false ? "checked" : ""} /><span>Автоматически проверять обновления на GitHub</span></label>
           <div class="field-group"><label>Сменить пароль учителя (оставьте пустым, чтобы не менять)</label><input id="set-new-pw" class="input" type="password" placeholder="Новый пароль..." /></div>
@@ -1274,6 +1477,19 @@
         qsa("[data-ptr-sw]", card).forEach((sw) => sw.addEventListener("click", () => {
           qs("#set-ptr-color", card).value = sw.dataset.ptrSw;
           qsa("[data-ptr-sw]", card).forEach((x) => x.classList.toggle("active", x === sw));
+        }));
+        qs("#set-live-q", card).oninput = (e) => { qs("#set-live-q-val", card).textContent = `${e.target.value}%`; };
+        qs("#set-demo-q", card).oninput = (e) => { qs("#set-demo-q-val", card).textContent = `${e.target.value}%`; };
+        qsa("[data-preset-id]", card).forEach((btn) => btn.addEventListener("click", () => {
+          const p = STREAM_PRESETS.find((x) => x.id === btn.dataset.presetId);
+          if (!p) return;
+          qsa("[data-preset-id]", card).forEach((x) => x.classList.toggle("active", x === btn));
+          qs("#set-live-w", card).value = String(p.width);
+          qs("#set-live-fps", card).value = String(p.fps);
+          qs("#set-live-q", card).value = String(p.quality);
+          qs("#set-live-q-val", card).textContent = `${p.quality}%`;
+          U.syncSelect(qs("#set-live-w", card));
+          U.syncSelect(qs("#set-live-fps", card));
         }));
       },
       buttons: [
@@ -1289,9 +1505,12 @@
             lock_title: qs("#set-lock-title", card).value.trim() || "ЭКРАН ЗАБЛОКИРОВАН",
             lock_message: qs("#set-lock-msg", card).value.trim(),
             lock_color: qs("#set-lock-color", card).value,
-            live_fps: Math.max(5, Math.min(60, Number(qs("#set-live-fps", card).value) || 30)),
-            live_width: Math.max(640, Math.min(3840, Number(qs("#set-live-w", card).value) || 1920)),
-            live_quality: Math.max(40, Math.min(95, Number(qs("#set-live-q", card).value) || 85)),
+            live_width: Number(qs("#set-live-w", card).value),
+            live_fps: Number(qs("#set-live-fps", card).value),
+            live_quality: Number(qs("#set-live-q", card).value),
+            demo_width: Number(qs("#set-demo-w", card).value),
+            demo_fps: Number(qs("#set-demo-fps", card).value),
+            demo_quality: Number(qs("#set-demo-q", card).value),
             power_countdown_seconds: Math.max(0, Math.min(120, Number(qs("#set-power-cd", card).value) || 20)),
             tcp_port: Number(qs("#set-tcp", card).value) || 45455,
             discovery_port: Number(qs("#set-udp", card).value) || 45454,
@@ -1349,7 +1568,7 @@
 
     await U.openModal({
       title: "Центр обновлений",
-      subtitle: `Текущая версия учителя: v${state.version} (нативный Rust, без ошибок PyInstaller)`,
+      subtitle: `Текущая версия учителя: v${state.version}`,
       iconName: "download",
       wide: true,
       bodyHtml: `
@@ -1357,7 +1576,7 @@
           <div class="row-between">
             <div>
               <div style="font-weight:800;font-size:15px;">${rel ? `Последний релиз на GitHub: ${U.escapeHtml(rel.tag_name)}` : "Проверка релизов GitHub"}</div>
-              <div class="muted">${errTxt ? U.escapeHtml(errTxt) : (hasNew ? "Доступно обновление! Атомарная замена .exe без консоли и ошибок." : "У вас установлена актуальная версия.")}</div>
+              <div class="muted">${errTxt ? U.escapeHtml(errTxt) : (hasNew ? "Доступно обновление! Атомарная замена файла без консоли и ошибок." : "У вас установлена актуальная версия.")}</div>
             </div>
             ${rel && rel.teacher_url ? `<button id="upd-teacher-btn" class="btn btn-primary btn-sm" type="button">Обновить ПК учителя</button>` : ""}
           </div>
@@ -1374,7 +1593,7 @@
                 <tr data-upd-row="${U.escapeHtml(s.client_id)}">
                   <td><b>${U.escapeHtml(s.label)}</b></td>
                   <td class="mono muted">${U.escapeHtml(s.ip)}</td>
-                  <td class="mono">v${U.escapeHtml(s.app_version || "—")}</td>
+                  <td class="mono">v${U.escapeHtml(s.app_version || "нет")}</td>
                   <td data-upd-st>${rel && s.app_version === rel.tag_name.replace(/^v/i, "") ? '<span class="badge badge-online">Актуальна</span>' : '<span class="badge badge-accent">Готово</span>'}</td>
                 </tr>`).join("") : '<tr><td colspan="4" class="muted">Нет подключённых ПК</td></tr>'}
             </tbody>
@@ -1387,7 +1606,7 @@
           tb.classList.add("is-loading"); tb.disabled = true;
           try {
             await rpc("apply_teacher_update", { url: rel.teacher_url });
-            U.toast("Обновление скачано", "Приложение учителя перезапустится автоматически...", "success", 6000);
+            U.toast("Обновление скачано", "Приложение учителя перезапустится автоматически.", "success", 6000);
           } catch (e) { U.toast("Ошибка обновления", e.message, "error"); tb.classList.remove("is-loading"); tb.disabled = false; }
         };
         const sb = qs("#upd-all-students", card);
@@ -1400,7 +1619,7 @@
               const cell = qs(`[data-upd-row="${CSS.escape(cid)}"] [data-upd-st]`, card);
               if (!cell) return;
               const ok = results[cid] && results[cid].ok;
-              cell.innerHTML = ok ? '<span class="badge badge-online">Перезапуск...</span>' : `<span class="badge badge-ban">${U.escapeHtml((results[cid] && results[cid].error) || "Ошибка")}</span>`;
+              cell.innerHTML = ok ? '<span class="badge badge-online">Перезапуск</span>' : `<span class="badge badge-ban">${U.escapeHtml((results[cid] && results[cid].error) || "Ошибка")}</span>`;
             });
             U.toast("Рассылка обновлений завершена", "Ученики автоматически перезапустятся.", "success");
           } catch (e) { U.toast("Ошибка", e.message, "error"); }
@@ -1415,21 +1634,26 @@
   function openRemoteHud(cid) {
     const s = state.students.get(cid);
     if (!s || !s.online) return;
+    const cfg = state.config || {};
     state.hud.open = true;
     state.hud.cid = cid;
     state.hud.mode = "view";
     state.hud.drawOn = false;
     state.hud.sysKey = false;
     state.hud.monitor = s.active_monitor > 0 ? s.active_monitor : 1;
-    state.hud.drawColor = (state.config && state.config.draw_color) || "#FF2E93";
-    state.hud.drawWidth = Number((state.config && state.config.draw_width) || 5);
-    state.hud.drawFade = Number((state.config && state.config.draw_fade_seconds) || 2.0);
+    state.hud.width = snapWidth(cfg.live_width ?? 1920);
+    state.hud.fps = Math.max(5, Math.min(60, Math.round(Number(cfg.live_fps ?? 60))));
+    state.hud.quality = Math.max(40, Math.min(96, Math.round(Number(cfg.live_quality ?? 86))));
+    state.hud.drawColor = cfg.draw_color || "#FF2E93";
+    state.hud.drawWidth = Number(cfg.draw_width || 5);
+    state.hud.drawFade = Number(cfg.draw_fade_seconds || 2.0);
     state.hud.strokes = [];
     state.hud.frames = 0;
     state.hud.fpsTick = performance.now();
 
     $("remote-hud").classList.remove("hidden");
     $("hud-draw-bar").classList.add("hidden");
+    $("hud-quality-pop").classList.add("hidden");
     $("hud-draw-toggle").classList.remove("btn-primary");
     $("hud-syskey-btn").classList.remove("btn-warning");
     $("draw-color").value = state.hud.drawColor;
@@ -1438,12 +1662,22 @@
     $("draw-fade").value = String(state.hud.drawFade);
     $("draw-fade-val").textContent = `${state.hud.drawFade.toFixed(1)}с`;
 
-    // Monitors dropdown
     const mons = Array.isArray(s.monitors) && s.monitors.length ? s.monitors : [{ index: 1, width: 1920, height: 1080 }];
     const monSel = $("hud-monitor");
     monSel.innerHTML = mons.map((m) => `<option value="${m.index}">Монитор ${m.index} (${m.width}×${m.height})</option>`).join("")
       + (mons.length > 1 ? `<option value="0">Все экраны</option>` : "");
     monSel.value = String(state.hud.monitor);
+    U.syncSelect(monSel);
+
+    const matched = findMatchingPreset(state.hud.width, state.hud.fps);
+    $("hud-quality").value = matched.id;
+    U.syncSelect($("hud-quality"));
+    $("hq-res").value = String(state.hud.width);
+    $("hq-fps").value = String(state.hud.fps);
+    $("hq-q").value = String(state.hud.quality);
+    $("hq-q-val").textContent = `${state.hud.quality}%`;
+    U.syncSelect($("hq-res"));
+    U.syncSelect($("hq-fps"));
 
     updateHudModeButtons();
     updateHudHeader();
@@ -1458,18 +1692,15 @@
     safeReleaseHudControls(true);
     state.hud.open = false;
     state.hud.cid = null;
+    $("hud-quality-pop").classList.add("hidden");
     if (state.hud.rafId) { cancelAnimationFrame(state.hud.rafId); state.hud.rafId = 0; }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     $("remote-hud").classList.add("hidden");
   }
 
-  // Ironclad release guarantee: NEVER leave keyboard, mouse, input_block, pointer, or OS hook stuck!
   function safeReleaseHudControls(hidePointer) {
     const cid = state.hud.cid;
-    if (state.hud.sysKey) {
-      state.hud.sysKey = false;
-      $("hud-syskey-btn").classList.remove("btn-warning");
-    }
+    if (state.hud.sysKey) { state.hud.sysKey = false; $("hud-syskey-btn").classList.remove("btn-warning"); }
     wsSend({ type: "sys_key_hook", enabled: false, client_id: cid || "" });
     if (cid) {
       wsSend({ type: "remote_input", client_id: cid, payload: { event: "release_keys" } });
@@ -1485,8 +1716,9 @@
     const s = state.students.get(state.hud.cid);
     if (!s) return;
     $("hud-student-name").textContent = s.label;
-    const resTxt = state.hud.resW ? ` · ${state.hud.resW}×${state.hud.resH}` : "";
-    $("hud-student-meta").textContent = `${s.ip} · ${state.hud.fpsVal || state.hud.qualityFps} FPS${resTxt}`;
+    const tags = [`<span class="hud-tag">${U.escapeHtml(s.ip)}</span>`, `<span class="hud-tag">${state.hud.fpsVal || state.hud.fps} FPS</span>`];
+    if (state.hud.resW && state.hud.resH) tags.push(`<span class="hud-tag">${state.hud.resW}×${state.hud.resH}</span>`);
+    $("hud-student-tags").innerHTML = tags.join("");
     $("hud-status-dot").classList.toggle("online", s.online);
     const lb = $("hud-lock-btn");
     lb.textContent = s.locked ? "Разбанить" : "Забанить";
@@ -1497,13 +1729,13 @@
   function updateHudModeButtons() {
     qsa("[data-hud-mode]").forEach((b) => b.classList.toggle("active", b.dataset.hudMode === state.hud.mode));
     const hints = {
-      view: "Режим наблюдения · Выберите «Управление», «Взять на себя» или «Показать на ПК»",
-      control: "Управление активно · Мышь и клавиатура передаются ученику",
-      takeover: "ВЗЯТО НА СЕБЯ · Физическая мышь и клавиатура ученика заблокированы",
-      pointer: "Показать на ПК · Розовый курсор препода виден ученику + клики и ввод работают!",
+      view: "Режим наблюдения. Выберите «Управление», «Взять на себя» или «Показать на ПК».",
+      control: "Управление активно: мышь и клавиатура передаются ученику.",
+      takeover: "Взято на себя: физическая мышь и клавиатура ученика заблокированы.",
+      pointer: "Показать на ПК: курсор преподавателя виден ученику, клики и ввод работают.",
     };
     $("hud-hint").textContent = state.hud.drawOn
-      ? "Рисование активно · Проведите по экрану — линия плавно исчезнет с конца"
+      ? "Рисование активно: проведите по экрану, линия плавно исчезнет с конца."
       : (hints[state.hud.mode] || "");
     $("hud-video").style.cursor = state.hud.drawOn ? "crosshair" : (state.hud.mode === "view" ? "default" : "pointer");
   }
@@ -1514,42 +1746,29 @@
     state.hud.mode = newMode;
     wsSend({ type: "remote_input", client_id: cid, payload: { event: "release_keys" } });
     wsSend({ type: "remote_input", client_id: cid, payload: { event: "input_block", enabled: newMode === "takeover" } });
-    if (newMode !== "pointer") {
-      wsSend({ type: "remote_input", client_id: cid, payload: { event: "pointer_hide" } });
-    }
+    if (newMode !== "pointer") wsSend({ type: "remote_input", client_id: cid, payload: { event: "pointer_hide" } });
     updateHudModeButtons();
     $("hud-video").focus();
   }
 
   function pushHudScreenControl() {
     if (!state.hud.open || !state.hud.cid) return;
-    const fps = Number($("hud-quality").value) || 60;
-    state.hud.qualityFps = fps;
-    const cfg = fps === 60
-      ? { width: 1440, quality: 78, fast: true }
-      : fps === 30
-      ? { width: 1920, quality: 82, fast: true }
-      : fps === 20
-      ? { width: 1920, quality: 88, fast: false }
-      : { width: 1280, quality: 75, fast: false };
     wsSend({
       type: "screen_control",
       client_id: state.hud.cid,
       mode: 2,
-      fps,
-      width: cfg.width,
-      quality: cfg.quality,
+      fps: state.hud.fps,
+      width: state.hud.width,
+      quality: state.hud.quality,
       monitor: Number($("hud-monitor").value) || 1,
-      fast: cfg.fast,
+      fast: false,
     });
   }
 
   function hudNormalizedCoords(ev) {
     const r = $("hud-video").getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
-    const nx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
-    const ny = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
-    return { x: nx, y: ny };
+    return { x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) };
   }
 
   function syncHudOverlaySize() {
@@ -1572,7 +1791,6 @@
     }));
   }
 
-  // Comet tail-fade local mirror renderer
   function startHudOverlayLoop() {
     const loop = () => {
       if (!state.hud.open) return;
@@ -1585,27 +1803,17 @@
       const alive = [];
       for (const st of state.hud.strokes) {
         const fade = st.fade || 2.0;
-        ctx.save();
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.strokeStyle = st.color;
-        ctx.lineWidth = st.width;
+        ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = st.color; ctx.lineWidth = st.width;
         if (st.tool === "freehand") {
           const pts = st.pts.filter((p) => (now - p.t) < fade);
           if (pts.length >= 2) {
             st.pts = pts;
             for (let i = 1; i < pts.length; i++) {
-              const alpha = Math.max(0, 1 - (now - pts[i].t) / fade);
-              ctx.globalAlpha = alpha;
-              ctx.beginPath();
-              ctx.moveTo(pts[i - 1].x * o.width, pts[i - 1].y * o.height);
-              ctx.lineTo(pts[i].x * o.width, pts[i].y * o.height);
-              ctx.stroke();
+              ctx.globalAlpha = Math.max(0, 1 - (now - pts[i].t) / fade);
+              ctx.beginPath(); ctx.moveTo(pts[i - 1].x * o.width, pts[i - 1].y * o.height); ctx.lineTo(pts[i].x * o.width, pts[i].y * o.height); ctx.stroke();
             }
             alive.push(st);
-          } else if (st.active) {
-            alive.push(st);
-          }
+          } else if (st.active) alive.push(st);
         } else {
           const age = st.doneAt ? (now - st.doneAt) : 0;
           if (age < fade) {
@@ -1613,16 +1821,11 @@
             const sx = st.start.x * o.width, sy = st.start.y * o.height;
             const ex = st.end.x * o.width, ey = st.end.y * o.height;
             ctx.beginPath();
-            if (st.tool === "line") {
-              ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
-            } else if (st.tool === "rect") {
-              ctx.strokeRect(Math.min(sx, ex), Math.min(sy, ey), Math.abs(ex - sx), Math.abs(ey - sy));
-            } else if (st.tool === "ellipse") {
-              ctx.ellipse((sx + ex) / 2, (sy + ey) / 2, Math.abs(ex - sx) / 2, Math.abs(ey - sy) / 2, 0, 0, Math.PI * 2);
-              ctx.stroke();
-            } else if (st.tool === "arrow") {
-              const ang = Math.atan2(ey - sy, ex - sx);
-              const hl = 16 + st.width;
+            if (st.tool === "line") { ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke(); }
+            else if (st.tool === "rect") ctx.strokeRect(Math.min(sx, ex), Math.min(sy, ey), Math.abs(ex - sx), Math.abs(ey - sy));
+            else if (st.tool === "ellipse") { ctx.ellipse((sx + ex) / 2, (sy + ey) / 2, Math.abs(ex - sx) / 2, Math.abs(ey - sy) / 2, 0, 0, Math.PI * 2); ctx.stroke(); }
+            else if (st.tool === "arrow") {
+              const ang = Math.atan2(ey - sy, ex - sx); const hl = 16 + st.width;
               ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
               ctx.moveTo(ex, ey); ctx.lineTo(ex - hl * Math.cos(ang - 0.45), ey - hl * Math.sin(ang - 0.45));
               ctx.moveTo(ex, ey); ctx.lineTo(ex - hl * Math.cos(ang + 0.45), ey - hl * Math.sin(ang + 0.45));
@@ -1641,12 +1844,40 @@
   }
 
   function bindHudEvents() {
+    $("hud-back-btn").addEventListener("click", closeRemoteHud);
+    $("hud-close-btn").addEventListener("click", closeRemoteHud);
     qsa("[data-hud-mode]").forEach((b) => b.addEventListener("click", () => setHudMode(b.dataset.hudMode)));
-    $("hud-monitor").addEventListener("change", () => {
-      state.hud.monitor = Number($("hud-monitor").value) || 1;
+    $("hud-monitor").addEventListener("change", () => { state.hud.monitor = Number($("hud-monitor").value) || 1; pushHudScreenControl(); });
+    $("hud-quality").addEventListener("change", () => {
+      const p = STREAM_PRESETS.find((x) => x.id === $("hud-quality").value);
+      if (!p) return;
+      state.hud.width = p.width; state.hud.fps = p.fps; state.hud.quality = p.quality;
+      $("hq-res").value = String(p.width); $("hq-fps").value = String(p.fps); $("hq-q").value = String(p.quality); $("hq-q-val").textContent = `${p.quality}%`;
+      U.syncSelect($("hq-res")); U.syncSelect($("hq-fps"));
       pushHudScreenControl();
+      updateHudHeader();
     });
-    $("hud-quality").addEventListener("change", pushHudScreenControl);
+    $("hud-quality-gear").addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("hud-quality-pop").classList.toggle("hidden");
+    });
+    $("hq-q").addEventListener("input", (e) => { $("hq-q-val").textContent = `${e.target.value}%`; });
+    $("hq-apply").addEventListener("click", () => {
+      state.hud.width = Number($("hq-res").value);
+      state.hud.fps = Number($("hq-fps").value);
+      state.hud.quality = Number($("hq-q").value);
+      const matched = findMatchingPreset(state.hud.width, state.hud.fps);
+      $("hud-quality").value = matched.id;
+      U.syncSelect($("hud-quality"));
+      pushHudScreenControl();
+      updateHudHeader();
+      $("hud-quality-pop").classList.add("hidden");
+      if (state.config) {
+        state.config.live_width = state.hud.width; state.config.live_fps = state.hud.fps; state.config.live_quality = state.hud.quality;
+        rpc("save_settings", { patch: { live_width: state.hud.width, live_fps: state.hud.fps, live_quality: state.hud.quality } }).catch(() => {});
+      }
+      U.toast("Качество обновлено", `${state.hud.width === 0 ? "Оригинал 1:1" : state.hud.width + "px"}, ${state.hud.fps} FPS, ${state.hud.quality}%`, "success", 2200);
+    });
     $("hud-draw-toggle").addEventListener("click", () => {
       state.hud.drawOn = !state.hud.drawOn;
       $("hud-draw-bar").classList.toggle("hidden", !state.hud.drawOn);
@@ -1658,14 +1889,8 @@
       qsa("[data-draw-tool]").forEach((x) => x.classList.toggle("active", x === b));
     }));
     $("draw-color").addEventListener("input", (e) => { state.hud.drawColor = e.target.value; });
-    $("draw-width").addEventListener("input", (e) => {
-      state.hud.drawWidth = Number(e.target.value);
-      $("draw-width-val").textContent = `${state.hud.drawWidth}px`;
-    });
-    $("draw-fade").addEventListener("input", (e) => {
-      state.hud.drawFade = Number(e.target.value);
-      $("draw-fade-val").textContent = `${state.hud.drawFade.toFixed(1)}с`;
-    });
+    $("draw-width").addEventListener("input", (e) => { state.hud.drawWidth = Number(e.target.value); $("draw-width-val").textContent = `${state.hud.drawWidth}px`; });
+    $("draw-fade").addEventListener("input", (e) => { state.hud.drawFade = Number(e.target.value); $("draw-fade-val").textContent = `${state.hud.drawFade.toFixed(1)}с`; });
     $("draw-clear-btn").addEventListener("click", () => {
       state.hud.strokes = [];
       if (state.hud.cid) wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "draw_clear" } });
@@ -1674,16 +1899,10 @@
       state.hud.sysKey = !state.hud.sysKey;
       $("hud-syskey-btn").classList.toggle("btn-warning", state.hud.sysKey);
       wsSend({ type: "sys_key_hook", enabled: state.hud.sysKey, client_id: state.hud.cid || "" });
-      U.toast("Системные клавиши", state.hud.sysKey ? "Win, Alt+Tab, Alt+F4 передаются ученику (только пока окно активно)." : "Перехват отключён.", "info", 2400);
+      U.toast("Системные клавиши", state.hud.sysKey ? "Win, Alt+Tab и Alt+F4 передаются ученику, пока окно активно." : "Перехват отключён.", "info", 2400);
     });
-    $("hud-lock-btn").addEventListener("click", () => {
-      const s = state.students.get(state.hud.cid);
-      if (s) toggleLock([s.client_id], !s.locked);
-    });
-    $("hud-power-btn").addEventListener("click", () => {
-      const s = state.students.get(state.hud.cid);
-      if (s) confirmAndPower([s.client_id], "reboot", s.label);
-    });
+    $("hud-lock-btn").addEventListener("click", () => { const s = state.students.get(state.hud.cid); if (s) toggleLock([s.client_id], !s.locked); });
+    $("hud-power-btn").addEventListener("click", () => { const s = state.students.get(state.hud.cid); if (s) confirmAndPower([s.client_id], "reboot", s.label); });
     $("hud-fs-btn").addEventListener("click", () => {
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       else $("remote-hud").requestFullscreen().catch(() => {});
@@ -1691,11 +1910,9 @@
     document.addEventListener("fullscreenchange", () => {
       $("hud-fs-btn").innerHTML = U.icon(document.fullscreenElement ? "minimize" : "maximize", 15);
     });
-    $("hud-close-btn").addEventListener("click", closeRemoteHud);
 
     const hv = $("hud-video");
     const btnName = (b) => (b === 2 ? "right" : b === 1 ? "middle" : "left");
-
     hv.addEventListener("contextmenu", (e) => e.preventDefault());
     hv.addEventListener("pointerdown", (e) => {
       hv.focus();
@@ -1704,8 +1921,7 @@
       if (state.hud.drawOn) {
         const now = performance.now() / 1000;
         const st = { tool: state.hud.drawTool, color: state.hud.drawColor, width: state.hud.drawWidth, fade: state.hud.drawFade, pts: [{ x: pt.x, y: pt.y, t: now }], start: pt, end: pt, active: true, doneAt: 0 };
-        state.hud.drawingShape = st;
-        state.hud.strokes.push(st);
+        state.hud.drawingShape = st; state.hud.strokes.push(st);
         wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "draw_start", tool: st.tool, x: pt.x, y: pt.y, color: st.color, width: st.width, fade: st.fade, monitor: state.hud.monitor } });
         return;
       }
@@ -1715,7 +1931,6 @@
       }
       wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "mouse_down", x: pt.x, y: pt.y, button: btnName(e.button), monitor: state.hud.monitor, restore_cursor: state.hud.mode === "pointer" } });
     });
-
     hv.addEventListener("pointermove", (e) => {
       const pt = hudNormalizedCoords(e);
       if (!pt || !state.hud.cid) return;
@@ -1741,7 +1956,6 @@
         wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "mouse_move", x: pt.x, y: pt.y, monitor: state.hud.monitor } });
       }
     });
-
     hv.addEventListener("pointerup", (e) => {
       const pt = hudNormalizedCoords(e);
       if (!pt || !state.hud.cid) return;
@@ -1755,14 +1969,12 @@
       if (state.hud.mode === "view") return;
       wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "mouse_up", x: pt.x, y: pt.y, button: btnName(e.button), monitor: state.hud.monitor, restore_cursor: state.hud.mode === "pointer" } });
     });
-
     hv.addEventListener("wheel", (e) => {
       if (state.hud.mode === "view" || !state.hud.cid) return;
       e.preventDefault();
       wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "mouse_wheel", delta: e.deltaY < 0 ? 120 : -120 } });
     }, { passive: false });
 
-    // Layout-independent keyboard engine
     window.addEventListener("keydown", (e) => {
       if (!state.hud.open || !state.hud.cid) return;
       if (e.key === "Escape" && state.hud.mode === "view") { closeRemoteHud(); return; }
@@ -1775,29 +1987,132 @@
         return;
       }
       const mapped = CODE_TO_WIN32[e.code];
-      if (mapped) {
-        wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "key_down", vk: mapped[0], scan: mapped[1], extended: mapped[2] } });
-      }
+      if (mapped) wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "key_down", vk: mapped[0], scan: mapped[1], extended: mapped[2] } });
     });
     window.addEventListener("keyup", (e) => {
       if (!state.hud.open || !state.hud.cid || state.hud.mode === "view") return;
       const mapped = CODE_TO_WIN32[e.code];
-      if (mapped) {
-        wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "key_up", vk: mapped[0], scan: mapped[1], extended: mapped[2] } });
-      }
+      if (mapped) wsSend({ type: "remote_input", client_id: state.hud.cid, payload: { event: "key_up", vk: mapped[0], scan: mapped[1], extended: mapped[2] } });
     });
     window.addEventListener("blur", () => { if (state.hud.open) safeReleaseHudControls(false); });
     document.addEventListener("visibilitychange", () => { if (document.hidden && state.hud.open) safeReleaseHudControls(false); });
   }
 
-  // ================= SUB-TABS (POWERSHELL, FILES, MCP, LOGS) =================
+  // ================= POWERSHELL STUDIO & SAVED COMMANDS =================
   function switchTab(tab) {
     state.activeTab = tab;
     qsa(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     qsa(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
     populateTargetSelects();
+    if (tab === "powershell") renderSavedCommands();
     if (tab === "mcp") renderMcpInfo();
     if (tab === "logs") renderDiagCards();
+    requestAnimationFrame(syncFloatingHeaderPadding);
+  }
+
+  function renderSavedCommands() {
+    const box = $("ps-saved-list");
+    if (!box) return;
+    const cmds = savedCommands();
+    if (!cmds.length) {
+      box.innerHTML = `<div class="muted" style="padding:10px;text-align:center;">Список пуст. Нажмите «Новая» и сохраните команду.</div>`;
+      return;
+    }
+    box.innerHTML = cmds.map((c, idx) => `
+      <div class="ps-cmd-item${state.editingCmdName && state.editingCmdName.toLowerCase() === (c.name || "").toLowerCase() ? " active" : ""}" data-cmd-idx="${idx}">
+        <div class="ps-cmd-title" title="${U.escapeHtml(c.name)}">${U.escapeHtml(c.name)}</div>
+        <div class="ps-cmd-code" title="${U.escapeHtml(c.script)}">${U.escapeHtml(c.script)}</div>
+        <div class="ps-cmd-actions">
+          <button type="button" class="btn btn-icon sm btn-primary" data-cmd-run="${idx}" title="Выполнить на выбранном ПК">${U.icon("play", 13)}</button>
+          <button type="button" class="btn btn-icon sm" data-cmd-edit="${idx}" title="Редактировать">${U.icon("edit", 13)}</button>
+          <button type="button" class="btn btn-icon sm btn-danger" data-cmd-del="${idx}" title="Удалить команду">${U.icon("trash", 13)}</button>
+        </div>
+      </div>
+    `).join("");
+
+    qsa("[data-cmd-run]", box).forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const cmd = cmds[Number(b.dataset.cmdRun)];
+      if (!cmd) return;
+      $("ps-cmd-name").value = cmd.name;
+      $("ps-script").value = cmd.script;
+      state.editingCmdName = cmd.name;
+      executeQuickCommand(resolveSelectTargets("ps-target"), cmd, $("ps-target").options[$("ps-target").selectedIndex]?.textContent || "кабинет");
+    }));
+    qsa("[data-cmd-edit]", box).forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const cmd = cmds[Number(b.dataset.cmdEdit)];
+      if (!cmd) return;
+      $("ps-cmd-name").value = cmd.name;
+      $("ps-script").value = cmd.script;
+      state.editingCmdName = cmd.name;
+      renderSavedCommands();
+      $("ps-cmd-name").focus();
+    }));
+    qsa("[data-cmd-del]", box).forEach((b) => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const cmd = cmds[Number(b.dataset.cmdDel)];
+      if (!cmd) return;
+      const ok = await U.confirmModal({
+        title: "Удалить команду",
+        message: `Удалить сохранённую команду «${cmd.name}»?`,
+        confirmText: "Удалить",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const res = await rpc("delete_command", { name: cmd.name });
+        state.config = res.config_public;
+        if (state.editingCmdName === cmd.name) state.editingCmdName = "";
+        renderSavedCommands();
+        U.toast("Команда удалена", cmd.name, "info");
+      } catch (err) { U.toast("Ошибка", err.message, "error"); }
+    }));
+    qsa(".ps-cmd-item", box).forEach((el) => el.addEventListener("click", () => {
+      const cmd = cmds[Number(el.dataset.cmdIdx)];
+      if (!cmd) return;
+      $("ps-cmd-name").value = cmd.name;
+      $("ps-script").value = cmd.script;
+      state.editingCmdName = cmd.name;
+      renderSavedCommands();
+    }));
+    U.updateScrollFeather(box);
+  }
+
+  function renderPsResults(results) {
+    const box = $("ps-results");
+    if (!box) return;
+    box.innerHTML = Object.entries(results).map(([cid, r]) => {
+      const s = state.students.get(cid);
+      const data = (r && r.data) || {};
+      const ok = r && r.ok;
+      const out = ((data.stdout || "") + (data.stderr ? `\n[STDERR]\n${data.stderr}` : "") + (!ok ? `\n${r.error || ""}` : "")).trim() || "(пустой вывод)";
+      return `
+        <div class="glass glass-card ps-res-card">
+          <div class="row-between">
+            <b>${U.escapeHtml(s ? s.label : cid)} <span class="muted mono">${U.escapeHtml(s ? s.ip : "")}</span></b>
+            <span class="badge ${ok ? "badge-online" : "badge-ban"}">код ${data.returncode ?? (ok ? 0 : -1)}</span>
+          </div>
+          <pre class="ps-res-pre mono selectable">${U.escapeHtml(out)}</pre>
+        </div>`;
+    }).join("");
+    U.attachScrollMasks(box);
+  }
+
+  async function saveCurrentCommand() {
+    const name = $("ps-cmd-name").value.trim();
+    const script = $("ps-script").value.trim();
+    if (!name) return U.toast("Нет названия", "Введите название команды.", "warning");
+    if (!script) return U.toast("Пусто", "Введите текст PowerShell-команды.", "warning");
+    const btn = $("btn-ps-save"); btn.classList.add("is-loading"); btn.disabled = true;
+    try {
+      const res = await rpc("save_command", { name, script, prev_name: state.editingCmdName });
+      state.config = res.config_public;
+      state.editingCmdName = name;
+      renderSavedCommands();
+      U.toast("Сохранено", `Команда «${name}» добавлена в библиотеку.`, "success");
+    } catch (e) { U.toast("Ошибка сохранения", e.message, "error"); }
+    finally { btn.classList.remove("is-loading"); btn.disabled = false; }
   }
 
   function populateTargetSelects() {
@@ -1810,6 +2125,7 @@
       const cur = sel.value;
       sel.innerHTML = opts;
       if (cur && qs(`option[value="${CSS.escape(cur)}"]`, sel)) sel.value = cur;
+      U.syncSelect(sel);
     });
   }
 
@@ -1820,40 +2136,16 @@
     return val ? [val] : [];
   }
 
-  function renderPsPresets() {
-    $("ps-presets").innerHTML = PS_PRESETS.map((p, i) => `<button type="button" class="chip" data-preset="${i}">${U.escapeHtml(p.label)}</button>`).join("");
-    qsa("[data-preset]").forEach((b) => b.addEventListener("click", () => {
-      $("ps-script").value = PS_PRESETS[Number(b.dataset.preset)].code;
-      $("ps-script").focus();
-    }));
-  }
-
   async function runPowerShell() {
     const script = $("ps-script").value.trim();
     const ids = resolveSelectTargets("ps-target");
     if (!script) return U.toast("Введите команду", "Поле PowerShell пусто.", "warning");
     if (!ids.length) return U.toast("Нет ПК онлайн", "", "warning");
-    const btn = $("btn-ps-run");
-    btn.classList.add("is-loading"); btn.disabled = true;
+    const btn = $("btn-ps-run"); btn.classList.add("is-loading"); btn.disabled = true;
     try {
       const res = await rpc("run_powershell", { client_ids: ids, script });
-      const results = res.results || {};
-      const box = $("ps-results");
-      box.innerHTML = Object.entries(results).map(([cid, r]) => {
-        const s = state.students.get(cid);
-        const data = (r && r.data) || {};
-        const ok = r && r.ok;
-        const out = ((data.stdout || "") + (data.stderr ? `\n[STDERR]\n${data.stderr}` : "") + (!ok ? `\n${r.error || ""}` : "")).trim() || "(пустой вывод)";
-        return `
-          <div class="glass glass-card ps-res-card">
-            <div class="row-between">
-              <b>${U.escapeHtml(s ? s.label : cid)} <span class="muted mono">${U.escapeHtml(s ? s.ip : "")}</span></b>
-              <span class="badge ${ok ? "badge-online" : "badge-ban"}">код ${data.returncode ?? (ok ? 0 : -1)}</span>
-            </div>
-            <pre class="ps-res-pre mono selectable">${U.escapeHtml(out)}</pre>
-          </div>`;
-      }).join("");
-      U.toast("Команда выполнена", `Ответили: ${Object.keys(results).length} ПК`, "success");
+      renderPsResults(res.results || {});
+      U.toast("Команда выполнена", `Ответили: ${Object.keys(res.results || {}).length} ПК`, "success");
     } catch (e) { U.toast("Ошибка PowerShell", e.message, "error"); }
     finally { btn.classList.remove("is-loading"); btn.disabled = false; }
   }
@@ -1864,7 +2156,7 @@
       const name = p.split(/[\\/]/).pop();
       return `<span class="file-chip">${U.escapeHtml(name)} <button type="button" class="mini-icon-btn" data-rm-file="${i}">${U.icon("x", 12)}</button></span>`;
     }).join("");
-    qsa("[data-rm-file]").forEach((b) => b.onclick = () => { state.queuedFiles.splice(Number(b.dataset.rmFile), 1); renderQueuedFiles(); });
+    qsa("[data-rm-file]").forEach((b) => { b.onclick = () => { state.queuedFiles.splice(Number(b.dataset.rmFile), 1); renderQueuedFiles(); }; });
     $("btn-files-send").disabled = state.queuedFiles.length === 0;
   }
 
@@ -1885,8 +2177,14 @@
     const badge = $("mcp-status-badge");
     badge.className = `badge ${enabled ? "badge-online" : "badge-offline"}`;
     badge.textContent = enabled ? `Активен :${state.mcpPort}` : "Отключён";
+    const tBtn = $("btn-mcp-toggle");
+    if (tBtn) {
+      tBtn.textContent = enabled ? "Выключить" : "Включить";
+      tBtn.classList.toggle("btn-danger", enabled);
+      tBtn.classList.toggle("btn-primary", !enabled);
+    }
     $("nav-mcp-dot").classList.toggle("online", enabled);
-    const url = `http://127.0.0.1:${state.mcpPort || (state.config && state.config.mcp_port) || 45458}/mcp`;
+    const url = `http://127.0.0.1:${state.mcpPort || (state.config && state.config.mcp_port) || 45460}/mcp`;
     const tok = (state.config && state.config.mcp_token) || "";
     $("mcp-url").value = url;
     $("mcp-token").value = tok;
@@ -1913,23 +2211,34 @@
   function renderDiagCards() {
     $("diag-cards").innerHTML = `
       <div class="glass glass-card diag-card"><span class="section-label">Версия</span><span class="diag-val">v${U.escapeHtml(state.version)} (Rust)</span></div>
-      <div class="glass glass-card diag-card"><span class="section-label">Локальный IP</span><span class="diag-val">${U.escapeHtml(state.localIps.join(", ") || "—")}</span></div>
+      <div class="glass glass-card diag-card"><span class="section-label">Локальный IP</span><span class="diag-val">${U.escapeHtml(state.localIps.join(", ") || "нет")}</span></div>
       <div class="glass glass-card diag-card"><span class="section-label">TLS / UDP порты</span><span class="diag-val">TCP ${state.boundPort} / UDP ${(state.config && state.config.discovery_port) || 45454}</span></div>
-      <div class="glass glass-card diag-card"><span class="section-label">Отпечаток TLS (SHA-256)</span><span class="diag-val" style="font-size:11px;">${U.escapeHtml((state.certFp || "—").slice(0, 32))}...</span></div>
+      <div class="glass glass-card diag-card"><span class="section-label">Отпечаток TLS (SHA-256)</span><span class="diag-val" style="font-size:11px;">${U.escapeHtml((state.certFp || "нет").slice(0, 32))}...</span></div>
     `;
   }
 
   // ================= EVENT BINDINGS =================
   qsa(".nav-item").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  $("btn-sidebar-collapse").addEventListener("click", () => applySidebarState(state.sidebarWidth, !state.sidebarCollapsed, true));
   $("btn-add-room").addEventListener("click", openAddRoomModal);
   $("btn-demo-config").addEventListener("click", openDemoModal);
   $("btn-demo-toggle").addEventListener("click", async () => {
     if (state.demoActive) {
       await rpc("stop_demo"); state.demoActive = false; state.demoTargets = null; renderDemoBtn();
       U.toast("Демонстрация остановлена", "", "info");
-    } else {
-      openDemoModal();
-    }
+    } else openDemoModal();
+  });
+  $("btn-saved-cmds-menu").addEventListener("click", (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const cmds = savedCommands();
+    const items = cmds.length
+      ? [{ heading: `Запуск для: ${scopedRoomLabel()}` }, ...cmds.map((c) => ({
+          label: c.name,
+          icon: "zap",
+          onClick: () => executeQuickCommand(roomTargetIds(true), c, scopedRoomLabel()),
+        })), { sep: true }, { label: "Открыть библиотеку команд", icon: "terminal", onClick: () => switchTab("powershell") }]
+      : [{ label: "Добавить первую команду", icon: "plus", onClick: () => switchTab("powershell") }];
+    showCtxMenu(r.right + 8, Math.max(12, r.top - 40), items);
   });
   $("btn-quick-send-file").addEventListener("click", () => quickPickAndSend(roomTargetIds(true)));
   $("btn-quick-msg").addEventListener("click", () => promptSendMessage(roomTargetIds(true), scopedRoomLabel()));
@@ -1955,14 +2264,8 @@
   $("btn-psk-eye").addEventListener("click", () => { state.pskVisible = !state.pskVisible; renderConnPod(); });
   $("btn-psk-copy").addEventListener("click", () => U.copyText(activeRoomObj().secret || "", "Ключ класса"));
   $("btn-open-settings").addEventListener("click", openSettingsModal);
-  $("btn-theme-toggle").addEventListener("click", () => {
-    setTheme(document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light", true);
-  });
-  $("btn-logout").addEventListener("click", async () => {
-    await rpc("logout").catch(() => {});
-    $("login-password").value = "";
-    showAuth("login");
-  });
+  $("btn-theme-toggle").addEventListener("click", () => setTheme(document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light", true));
+  $("btn-logout").addEventListener("click", async () => { await rpc("logout").catch(() => {}); $("login-password").value = ""; showAuth("login"); });
 
   $("grid-search").addEventListener("input", () => renderGrid(true));
   $("grid-sort").addEventListener("change", (e) => {
@@ -1988,11 +2291,32 @@
       state.students.clear();
       d.students.forEach((s) => state.students.set(s.client_id, s));
       renderAll();
-      U.toast("Обновлено", `ПК в списке: ${d.students.length}`, "info", 1600);
+      U.toast("Обновлено", `ПК в списке: ${d.students.length}`, "info", 1800);
     }
   });
 
   $("btn-ps-run").addEventListener("click", runPowerShell);
+  $("btn-ps-save").addEventListener("click", saveCurrentCommand);
+  $("btn-ps-new").addEventListener("click", () => {
+    state.editingCmdName = "";
+    $("ps-cmd-name").value = "";
+    $("ps-script").value = "";
+    renderSavedCommands();
+    $("ps-cmd-name").focus();
+  });
+  $("btn-ps-presets-menu").addEventListener("click", (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    showCtxMenu(r.left, r.bottom + 6, STARTER_TEMPLATES.map((t) => ({
+      label: t.name,
+      icon: "terminal",
+      onClick: () => {
+        state.editingCmdName = "";
+        $("ps-cmd-name").value = t.name;
+        $("ps-script").value = t.script;
+        renderSavedCommands();
+      },
+    })));
+  });
   $("ps-script").addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); runPowerShell(); } });
   $("btn-ps-clear").addEventListener("click", () => { $("ps-results").innerHTML = ""; });
 
@@ -2002,9 +2326,7 @@
       if (r.paths && r.paths.length) { state.queuedFiles = Array.from(new Set([...state.queuedFiles, ...r.paths])); renderQueuedFiles(); }
     } catch (e) { U.toast("Ошибка", e.message, "error"); }
   });
-  $("file-dest-preset").addEventListener("change", (e) => {
-    $("file-dest-custom").classList.toggle("hidden", e.target.value !== "custom");
-  });
+  $("file-dest-preset").addEventListener("change", (e) => { $("file-dest-custom").classList.toggle("hidden", e.target.value !== "custom"); });
   $("btn-files-send").addEventListener("click", async () => {
     const ids = resolveSelectTargets("file-target");
     if (!ids.length) return U.toast("Нет ПК онлайн", "", "warning");
@@ -2023,6 +2345,16 @@
   $("btn-mcp-eye").addEventListener("click", () => { state.mcpTokenVisible = !state.mcpTokenVisible; renderMcpInfo(); });
   $("btn-mcp-copy-token").addEventListener("click", () => U.copyText($("mcp-token").value, "Bearer Token"));
   $("btn-mcp-copy-json").addEventListener("click", () => U.copyText($("mcp-json").textContent, "JSON-конфиг MCP"));
+  $("btn-mcp-toggle").addEventListener("click", async () => {
+    const enable = !(state.config && state.config.mcp_enabled && state.mcpPort);
+    try {
+      const r = await rpc("set_mcp_enabled", { enabled: enable });
+      state.config = r.config_public;
+      state.mcpPort = r.mcp_port || 0;
+      renderMcpInfo();
+      U.toast("MCP-сервер", enable ? `Запущен на порту ${state.mcpPort}` : "Остановлен", enable ? "success" : "info");
+    } catch (e) { U.toast("Ошибка MCP", e.message, "error"); }
+  });
   $("btn-mcp-regen").addEventListener("click", async () => {
     try { const r = await rpc("regenerate_mcp_token"); state.config = r.config_public; renderMcpInfo(); U.toast("Токен обновлён", "Переподключите ИИ-клиент.", "success"); } catch (e) { U.toast("Ошибка", e.message, "error"); }
   });
@@ -2034,7 +2366,7 @@
 
   bindHudEvents();
 
-  // ================= RICH PREVIEW MODE (Screenshots) =================
+  // ================= RICH PREVIEW MODE =================
   function paintDesktopThumb(canvas, kind, label) {
     const ctx = canvas.getContext("2d");
     const w = canvas.width, h = canvas.height;
@@ -2055,7 +2387,6 @@
       ctx.strokeStyle = "rgba(255,255,255,0.06)";
       for (let x = 20; x < w - 92; x += 28) { ctx.beginPath(); ctx.moveTo(x, 24); ctx.lineTo(x, h); ctx.stroke(); }
       for (let y = 24; y < h; y += 28) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w - 92, y); ctx.stroke(); }
-      // Rocket wireframe mesh
       ctx.fillStyle = "#7D8591"; ctx.beginPath(); ctx.moveTo(w * 0.4, h * 0.25); ctx.lineTo(w * 0.46, h * 0.40); ctx.lineTo(w * 0.46, h * 0.68); ctx.lineTo(w * 0.34, h * 0.68); ctx.lineTo(w * 0.34, h * 0.40); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#FF8C3B"; ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = "#E06D2F"; ctx.fillRect(w * 0.32, h * 0.68, w * 0.16, h * 0.10);
@@ -2065,8 +2396,7 @@
       ctx.fillStyle = "#161D2E"; ctx.fillRect(0, 0, 96, h); ctx.fillRect(0, 0, w, 24);
       const colors = ["#5AC8FA", "#FF79C6", "#50FA7B", "#F1FA8C", "#BD93F9"];
       for (let i = 0; i < 11; i++) {
-        ctx.fillStyle = colors[i % colors.length];
-        ctx.globalAlpha = 0.78;
+        ctx.fillStyle = colors[i % colors.length]; ctx.globalAlpha = 0.78;
         ctx.fillRect(114 + (i % 3) * 18, 42 + i * 17, 65 + ((i * 53) % 150), 8);
       }
       ctx.globalAlpha = 1;
@@ -2078,7 +2408,6 @@
       ctx.fillStyle = "#fff"; ctx.font = "700 18px Segoe UI"; ctx.textAlign = "left";
       ctx.fillText(label || "Unity Editor", 62, 68);
     }
-    // Windows 11 taskbar
     ctx.fillStyle = "rgba(12,16,28,0.82)"; ctx.fillRect(0, h - 22, w, 22);
     for (let i = 0; i < 5; i++) {
       ctx.fillStyle = ["#38BDF8", "#60A5FA", "#F472B6", "#34D399", "#FBBF24"][i];
@@ -2101,7 +2430,6 @@
     paintDesktopThumb(hv, "sunset", "Blender 5.0");
     state.hud.resW = 1920; state.hud.resH = 1080; state.hud.fpsVal = 60;
     updateHudHeader();
-    // Seed a vivid comet stroke preview
     const now = performance.now() / 1000;
     const pts = [];
     for (let i = 0; i <= 40; i++) {
@@ -2117,15 +2445,10 @@
   function paintPreviewPointerOverlay(ctx, w, h) {
     const px = w * 0.51, py = h * 0.49;
     ctx.save();
-    ctx.fillStyle = "#FF2E93";
-    ctx.strokeStyle = "#FFFFFF";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(px, py); ctx.lineTo(px, py + 30); ctx.lineTo(px + 9, py + 23); ctx.lineTo(px + 22, py + 23);
+    ctx.fillStyle = "#FF2E93"; ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py + 30); ctx.lineTo(px + 9, py + 23); ctx.lineTo(px + 22, py + 23);
     ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "rgba(18,12,26,0.88)";
-    ctx.strokeStyle = "#FF2E93";
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = "rgba(18,12,26,0.88)"; ctx.strokeStyle = "#FF2E93"; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.roundRect(px + 6, py + 34, 78, 24, 12); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#FF6AB5"; ctx.font = "700 12px Segoe UI"; ctx.textAlign = "center";
     ctx.fillText("Препод", px + 45, py + 50);
@@ -2133,61 +2456,75 @@
   }
 
   function handlePreviewRpc(method) {
-    if (method === "check_updates") return Promise.resolve({ ok: true, has_update: false, release: { tag_name: "v4.0.0", teacher_url: "https://example.com", student_url: "https://example.com" } });
+    if (method === "check_updates") return Promise.resolve({ ok: true, has_update: false, release: { tag_name: "v4.0.1", teacher_url: "https://example.com", student_url: "https://example.com" } });
     if (method === "list_teacher_monitors") return Promise.resolve({ ok: true, monitors: [{ index: 1, width: 2560, height: 1440 }] });
     if (method === "cycle_monitor") return Promise.resolve({ ok: true, active_monitor: 2 });
-    return Promise.resolve({ ok: true, config_public: state.config, results: {} });
+    return Promise.resolve({ ok: true, config_public: state.config, mcp_port: 45460, results: {} });
   }
 
   function initPreviewScene(scene) {
-    state.version = "4.0.0";
+    state.version = "4.0.1";
     state.localIps = ["192.168.0.10"];
     state.boundPort = 45455;
-    state.mcpPort = 45458;
+    state.mcpPort = 45460;
     state.certFp = "A8F3:92C1:44DE:0B71:8829:F1C2:334D:91E4";
     state.config = {
-      classroom_id: "LAB-VR-01",
+      classroom_id: "VR",
       class_secret: "CR9X-K4M2-7QPL",
       classrooms: [
-        { id: "LAB-VR-01", name: "VR-студия №1", secret: "CR9X-K4M2-7QPL" },
-        { id: "LAB-3D-02", name: "3D-класс №2", secret: "3D88-PL21-WQ9Z" },
+        { id: "VR", name: "VR", secret: "CR9X-K4M2-7QPL" },
+        { id: "DS", name: "DS", secret: "3D88-PL21-WQ9Z" },
       ],
       sort_mode: "natural",
       card_scale: 1,
+      sidebar_width: 276,
+      sidebar_collapsed: scene === "dashboard_collapsed",
       theme: scene === "dashboard_light" ? "light" : "dark",
       mcp_enabled: true,
-      mcp_port: 45458,
-      mcp_token: "cm_live_demo_token_8a91c34f",
+      mcp_port: 45460,
+      mcp_token: "cm_demo_preview_token",
       pointer_color: "#FF2E93",
       pointer_label: "Препод",
       draw_color: "#FF2E93",
       draw_fade_seconds: 2.0,
       draw_width: 5,
       lock_title: "САМЫЙ УМНЫЙ ЧИ ШО!?",
-      lock_message: "причина бана: помидор · ждите преподавателя",
+      lock_message: "причина бана: помидор, ждите преподавателя",
       lock_color: "#FF453A",
       live_fps: 60,
       live_width: 1920,
-      live_quality: 85,
+      live_quality: 86,
+      demo_fps: 30,
+      demo_width: 1920,
+      demo_quality: 88,
       power_countdown_seconds: 20,
       tcp_port: 45455,
       discovery_port: 45454,
       remember_login: true,
       auto_update_check: true,
+      saved_commands: [
+        { name: "ВЫКЛ", script: "Stop-Computer -Force" },
+        { name: "ВКЛ", script: "Write-Output 'Включение'" },
+        { name: "Все браузеры офф", script: "Stop-Process -Name browser,chrome,msedge -Force -ErrorAction SilentlyContinue" },
+        { name: "яндекс офф", script: "Stop-Process -Name browser -Force -ErrorAction SilentlyContinue" },
+        { name: "ВКЛ РОСКОМНАДЗОР", script: "Write-Output 'Фильтр включён'" },
+        { name: "ВЫКЛ РОСКОМНАДЗОР", script: "Write-Output 'Фильтр выключен'" },
+      ],
     };
     const demoStudents = [
-      { client_id: "pc-1", hostname: "PC1", display_name: "PC1", label: "PC1", username: "VR.AR", ip: "192.168.0.5", classroom_id: "LAB-VR-01", app_version: "4.0.0", online: true, locked: false, active_window: "заготовка.blend — Blender 5.0.1", last_ping_ms: 1.4, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
-      { client_id: "pc-2", hostname: "PC2", display_name: "PC2", label: "PC2", username: "VR.AR", ip: "192.168.0.27", classroom_id: "LAB-VR-01", app_version: "4.0.0", online: true, locked: false, active_window: "Рабочий стол", last_ping_ms: 2.1, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-3", hostname: "PC3", display_name: "PC3", label: "PC3", username: "VR.AR", ip: "192.168.0.61", classroom_id: "LAB-VR-01", app_version: "4.0.0", online: true, locked: false, active_window: "main.rs — Visual Studio Code", last_ping_ms: 1.8, active_monitor: 2, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
-      { client_id: "pc-4", hostname: "PC4", display_name: "PC4", label: "PC4", username: "VR.AR", ip: "192.168.0.29", classroom_id: "LAB-VR-01", app_version: "4.0.0", online: true, locked: false, active_window: "ракета_12_группа.blend", last_ping_ms: 1.2, active_monitor: 1, monitors: [{ index: 1, width: 2560, height: 1440 }] },
-      { client_id: "pc-5", hostname: "PC5", display_name: "PC5", label: "PC5", username: "VR.AR", ip: "192.168.0.46", classroom_id: "LAB-VR-01", app_version: "4.0.0", online: true, locked: true, active_window: "Roblox Player", last_ping_ms: 2.5, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-6", hostname: "PC6", display_name: "PC6", label: "PC6", username: "VR.AR", ip: "192.168.0.49", classroom_id: "LAB-VR-01", app_version: "4.0.0", online: true, locked: false, active_window: "Unity 6 — VRScene.unity", last_ping_ms: 1.7, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-7", hostname: "PC7", display_name: "PC7", label: "PC7", username: "VR.AR", ip: "192.168.0.52", classroom_id: "LAB-VR-01", app_version: "3.5.5", online: true, locked: false, active_window: "index.html — VS Code", last_ping_ms: 3.0, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-8", hostname: "PC8", display_name: "PC8", label: "PC8", username: "VR.AR", ip: "192.168.0.58", classroom_id: "LAB-VR-01", app_version: "4.0.0", online: false, locked: false, active_window: "Нет подключения", last_ping_ms: null, active_monitor: 1, monitors: [] },
+      { client_id: "pc-1", hostname: "PC1", display_name: "VR1", label: "VR1", username: "VR.AR", ip: "192.168.0.5", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "заготовка.blend (Blender 5.0)", last_ping_ms: 1.4, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
+      { client_id: "pc-2", hostname: "PC2", display_name: "VR2", label: "VR2", username: "VR.AR", ip: "192.168.0.27", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "Рабочий стол", last_ping_ms: 2.1, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-3", hostname: "PC3", display_name: "VR3", label: "VR3", username: "VR.AR", ip: "192.168.0.61", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "main.rs (Visual Studio Code)", last_ping_ms: 1.8, active_monitor: 2, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
+      { client_id: "pc-4", hostname: "PC4", display_name: "VR4", label: "VR4", username: "VR.AR", ip: "192.168.0.29", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "ракета_12_группа.blend", last_ping_ms: 1.2, active_monitor: 1, monitors: [{ index: 1, width: 2560, height: 1440 }] },
+      { client_id: "pc-5", hostname: "PC5", display_name: "VR5", label: "VR5", username: "VR.AR", ip: "192.168.0.46", classroom_id: "VR", app_version: "4.0.1", online: true, locked: true, active_window: "Roblox Player", last_ping_ms: 2.5, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-6", hostname: "PC6", display_name: "VR6", label: "VR6", username: "VR.AR", ip: "192.168.0.49", classroom_id: "VR", app_version: "4.0.1", online: true, locked: false, active_window: "Unity 6 (VRScene.unity)", last_ping_ms: 1.7, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-7", hostname: "PC7", display_name: "VR7", label: "VR7", username: "VR.AR", ip: "192.168.0.52", classroom_id: "VR", app_version: "3.5.5", online: true, locked: false, active_window: "index.html (VS Code)", last_ping_ms: 3.0, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-8", hostname: "PC8", display_name: "VR8", label: "VR8", username: "VR.AR", ip: "192.168.0.58", classroom_id: "VR", app_version: "4.0.1", online: false, locked: false, active_window: "Нет подключения", last_ping_ms: null, active_monitor: 1, monitors: [] },
     ];
     demoStudents.forEach((s) => state.students.set(s.client_id, s));
-    state.activeRoomFilter = "LAB-VR-01";
+    state.activeRoomFilter = "VR";
     setTheme(state.config.theme, false);
+    applySidebarState(state.config.sidebar_width, state.config.sidebar_collapsed, false);
     $("update-pill").classList.remove("hidden");
     $("update-pill-text").textContent = "1 агент";
     enterApp();
@@ -2202,7 +2539,10 @@
       openSettingsModal();
     } else if (scene === "powershell") {
       switchTab("powershell");
-      $("ps-script").value = PS_PRESETS[0].code;
+      $("ps-cmd-name").value = "ВКЛ РОСКОМНАДЗОР";
+      $("ps-script").value = "Write-Output 'Фильтр включён'";
+    } else if (scene === "dashboard_dark") {
+      U.toast("Обновлено", "ПК в списке: 8", "info", 60000);
     }
   }
 
