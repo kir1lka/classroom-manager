@@ -267,12 +267,12 @@
       el.style.transition = "none";
       el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       requestAnimationFrame(() => {
-        el.style.transition = "transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)";
+        el.style.transition = "transform 0.42s cubic-bezier(0.22, 1, 0.36, 1)";
         el.style.transform = "translate3d(0, 0, 0)";
         setTimeout(() => {
           el.style.transition = "";
           el.style.transform = "";
-        }, 380);
+        }, 440);
       });
     });
   }

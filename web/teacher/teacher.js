@@ -1,4 +1,4 @@
-/* Classroom Manager v4.0.2 — Teacher Liquid Glass SPA
+/* Classroom Manager v4.0.3 — Teacher Liquid Glass SPA
  * Zero external CDNs, binary WebSocket 60 FPS, FLIP choreography, Saved Commands Studio,
  * Collapsible/Resizable Sidebar, custom glass selects, blur scroll masks, clean Russian copy.
  */
@@ -7,7 +7,8 @@
 
   const U = window.CMUI;
   const SWATCHES = ["#FF2E93", "#0A84FF", "#30D158", "#FF9F0A", "#BF5AF2", "#FF453A"];
-  const SCALE_MAP = ["size-s", "size-m", "size-l", "size-xl"];
+  const SCALE_MIN_W = 220;
+  const SCALE_MAX_W = 520;
   const SCALE_LABELS = ["S", "M", "L", "XL"];
   const SIDEBAR_MIN = 248;
   const SIDEBAR_MAX = 380;
@@ -89,7 +90,7 @@
   const SESSION_TOKEN = params.get("token") || window.__CM_TOKEN__ || "";
 
   const state = {
-    version: "4.0.2",
+    version: "4.0.3",
     config: null,
     localIps: [],
     certFp: "",
@@ -430,23 +431,34 @@
     if (ev.type === "client_connected") {
       state.students.set(ev.student.client_id, ev.student);
       U.toast("Подключён ПК", `${ev.student.label} (${ev.student.ip})`, "success", 2800);
-      renderAll();
-    } else if (ev.type === "client_updated") {
-      state.students.set(ev.student.client_id, ev.student);
-      renderCardInPlace(ev.student);
+      renderRooms();
+      renderGrid(true);
       updateCounts();
+      populateTargetSelects();
+    } else if (ev.type === "client_updated") {
+      const prev = state.students.get(ev.student.client_id);
+      state.students.set(ev.student.client_id, ev.student);
+      if (!prev || cardVisualKey(prev) !== cardVisualKey(ev.student)) {
+        renderCardInPlace(ev.student);
+        updateCounts();
+      } else {
+        updateCardMeta(ev.student);
+      }
       if (state.hud.open && state.hud.cid === ev.student.client_id) updateHudHeader();
     } else if (ev.type === "client_disconnected") {
       const prev = state.students.get(ev.client_id);
       if (prev) {
         state.students.set(ev.client_id, { ...prev, online: false, locked: false, active_window: "Нет подключения", last_ping_ms: null });
         U.toast("ПК отключился", prev.label, "warning", 2600);
+        renderCardInPlace(state.students.get(ev.client_id));
       }
       if (state.hud.open && state.hud.cid === ev.client_id) {
         updateHudHeader();
         safeReleaseHudControls(true);
       }
-      renderAll();
+      renderRooms();
+      updateCounts();
+      populateTargetSelects();
     } else if (ev.type === "log") {
       appendLog(ev.line);
     } else if (ev.type === "mcp_activity") {
@@ -466,6 +478,67 @@
 
   const decodingMap = new Set();
   const pendingFrames = new Map();
+  const thumbPaintQueue = [];
+  let thumbPaintRaf = 0;
+
+  function cardThumbWrap(cid) {
+    return document.querySelector(`.pc-card[data-flip-key="${CSS.escape(cid)}"] .pc-screen-wrap`);
+  }
+
+  function drawThumbCanvas(canvas, bmp) {
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (canvas.width !== 480 || canvas.height !== 270) {
+      canvas.width = 480;
+      canvas.height = 270;
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "medium";
+    ctx.drawImage(bmp, 0, 0, 480, 270);
+    canvas.dataset.painted = "1";
+  }
+
+  function paintThumbCrossfade(cid, bmp) {
+    const wrap = cardThumbWrap(cid);
+    if (!wrap) return;
+    const front = qs("canvas.pc-thumb.is-front", wrap) || qs("canvas.pc-thumb", wrap);
+    const back = qs("canvas.pc-thumb:not(.is-front)", wrap);
+    if (!front) return;
+    if (!back || front.dataset.painted !== "1") {
+      drawThumbCanvas(front, bmp);
+      front.classList.add("is-front");
+      if (back) back.classList.remove("is-front");
+      return;
+    }
+    drawThumbCanvas(back, bmp);
+    back.classList.add("is-front");
+    front.classList.remove("is-front");
+  }
+
+  function flushThumbPaints() {
+    thumbPaintRaf = 0;
+    const budget = state.hud.open ? 2 : 4;
+    let painted = 0;
+    while (thumbPaintQueue.length && painted < budget) {
+      const job = thumbPaintQueue.shift();
+      if (!job) break;
+      try { paintThumbCrossfade(job.cid, job.bmp); } catch (_) {}
+      try { job.bmp.close(); } catch (_) {}
+      painted += 1;
+    }
+    if (thumbPaintQueue.length) thumbPaintRaf = requestAnimationFrame(flushThumbPaints);
+  }
+
+  function enqueueThumbPaint(cid, bmp) {
+    const idx = thumbPaintQueue.findIndex((j) => j.cid === cid);
+    if (idx >= 0) {
+      try { thumbPaintQueue[idx].bmp.close(); } catch (_) {}
+      thumbPaintQueue[idx] = { cid, bmp };
+    } else {
+      thumbPaintQueue.push({ cid, bmp });
+    }
+    if (!thumbPaintRaf) thumbPaintRaf = requestAnimationFrame(flushThumbPaints);
+  }
 
   function renderFrameForClient(cid, jpegBytes) {
     if (decodingMap.has(cid)) {
@@ -476,16 +549,6 @@
     const blob = new Blob([jpegBytes], { type: "image/jpeg" });
     createImageBitmap(blob).then((bmp) => {
       try {
-        const cardCanvas = document.querySelector(`canvas[data-cid="${CSS.escape(cid)}"]`);
-        if (cardCanvas) {
-          const ctx = cardCanvas.getContext("2d");
-          if (cardCanvas.width !== 480 || cardCanvas.height !== 270) {
-            cardCanvas.width = 480; cardCanvas.height = 270;
-          }
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = "high";
-          ctx.drawImage(bmp, 0, 0, cardCanvas.width, cardCanvas.height);
-        }
         if (state.hud.open && state.hud.cid === cid) {
           const hv = $("hud-video");
           const sizeChanged = hv.width !== bmp.width || hv.height !== bmp.height;
@@ -508,8 +571,10 @@
             updateHudHeader();
           }
         }
+        enqueueThumbPaint(cid, bmp);
+      } catch (_) {
+        try { bmp.close(); } catch (__) {}
       } finally {
-        bmp.close();
         decodingMap.delete(cid);
         const nxt = pendingFrames.get(cid);
         if (nxt) {
@@ -552,7 +617,7 @@
 
     try {
       const data = await rpc("get_bootstrap");
-      state.version = data.version || "4.0.2";
+      state.version = data.version || "4.0.3";
       state.config = data.config_public || {};
       state.localIps = data.local_ips || [];
       state.certFp = data.cert_fingerprint || "";
@@ -567,10 +632,7 @@
       setTheme(state.config.theme || "dark", false);
       applySidebarState(state.config.sidebar_width || SIDEBAR_DEFAULT, !!state.config.sidebar_collapsed, false);
 
-      const scaleIdx = Math.max(0, Math.min(3, Number(state.config.card_scale ?? 1)));
-      $("grid-scale").value = String(scaleIdx);
-      $("grid-scale-label").textContent = SCALE_LABELS[scaleIdx];
-      $("student-grid").className = `student-grid ${SCALE_MAP[scaleIdx]}`;
+      applyGridScale(normalizeCardScale(state.config.card_scale ?? 35), false);
       $("grid-sort").value = state.config.sort_mode || "natural";
       U.syncSelect($("grid-sort"));
 
@@ -605,6 +667,7 @@
   function enterApp() {
     $("auth-gate").classList.add("hidden");
     $("app-shell").classList.remove("hidden");
+    applyGridScale((state.config && state.config.card_scale) ?? 35, false);
     renderAll();
     requestAnimationFrame(syncFloatingHeaderPadding);
   }
@@ -828,6 +891,101 @@
     $("grid-empty").classList.toggle("hidden", list.length > 0);
   }
 
+  function cardVisualKey(s) {
+    if (!s) return "";
+    return [
+      s.online ? 1 : 0,
+      s.locked ? 1 : 0,
+      s.label || "",
+      s.username || "",
+      s.ip || "",
+      s.active_window || "",
+      s.app_version || "",
+      s.active_monitor || 1,
+      Array.isArray(s.monitors) ? s.monitors.length : 0,
+    ].join("|");
+  }
+
+  function normalizeCardScale(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 35;
+    if (n <= 3) return [8, 35, 68, 100][Math.max(0, Math.min(3, Math.round(n)))];
+    return Math.max(0, Math.min(100, Math.round(n)));
+  }
+
+  function scaleToWidth(v) {
+    const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+    return Math.round(SCALE_MIN_W + (SCALE_MAX_W - SCALE_MIN_W) * t);
+  }
+
+  function scaleLabel(v) {
+    if (v < 22) return SCALE_LABELS[0];
+    if (v < 52) return SCALE_LABELS[1];
+    if (v < 80) return SCALE_LABELS[2];
+    return SCALE_LABELS[3];
+  }
+
+  let scaleVisual = 35;
+  let scaleTarget = 35;
+  let scaleRaf = 0;
+  let scaleSaveTimer = 0;
+  let lastScaleCols = 0;
+
+  function applyGridScale(value, animateLabel) {
+    const v = normalizeCardScale(value);
+    scaleVisual = v;
+    scaleTarget = v;
+    const grid = $("student-grid");
+    if (grid) grid.style.setProperty("--card-min", `${scaleToWidth(v)}px`);
+    const slider = $("grid-scale");
+    if (slider) slider.value = String(v);
+    const lab = $("grid-scale-label");
+    if (lab) {
+      lab.textContent = scaleLabel(v);
+      if (animateLabel) {
+        lab.classList.remove("is-bump");
+        void lab.offsetWidth;
+        lab.classList.add("is-bump");
+      }
+    }
+    if (state.config) state.config.card_scale = v;
+  }
+
+  function tickGridScale() {
+    scaleRaf = 0;
+    const grid = $("student-grid");
+    if (!grid) return;
+    const prevCols = lastScaleCols;
+    scaleVisual += (scaleTarget - scaleVisual) * 0.28;
+    if (Math.abs(scaleTarget - scaleVisual) < 0.2) scaleVisual = scaleTarget;
+    grid.style.setProperty("--card-min", `${scaleToWidth(scaleVisual)}px`);
+    const lab = $("grid-scale-label");
+    if (lab) lab.textContent = scaleLabel(scaleVisual);
+    const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
+    if (prevCols && cols !== prevCols) {
+      const prev = U.captureRects(grid, ".pc-card");
+      U.animateFlip(grid, ".pc-card", prev);
+    }
+    lastScaleCols = cols;
+    if (scaleVisual !== scaleTarget) scaleRaf = requestAnimationFrame(tickGridScale);
+    else grid.classList.remove("is-resizing");
+  }
+
+  function queueGridScale(value) {
+    scaleTarget = normalizeCardScale(value);
+    const grid = $("student-grid");
+    if (grid) {
+      grid.classList.add("is-resizing");
+      lastScaleCols = getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
+    }
+    if (!scaleRaf) scaleRaf = requestAnimationFrame(tickGridScale);
+    if (state.config) state.config.card_scale = scaleTarget;
+    clearTimeout(scaleSaveTimer);
+    scaleSaveTimer = setTimeout(() => {
+      rpc("save_settings", { patch: { card_scale: Math.round(scaleTarget) } }).catch(() => {});
+    }, 180);
+  }
+
   function cardBadgesHtml(s) {
     let b = "";
     if (!s.online) b += `<span class="badge badge-offline">OFFLINE</span>`;
@@ -850,7 +1008,8 @@
         <div class="pc-badges">${cardBadgesHtml(s)}</div>
       </div>
       <div class="pc-screen-wrap">
-        <canvas data-cid="${U.escapeHtml(s.client_id)}" width="480" height="270"></canvas>
+        <canvas class="pc-thumb is-front" data-cid="${U.escapeHtml(s.client_id)}" data-layer="a" width="480" height="270"></canvas>
+        <canvas class="pc-thumb" data-cid="${U.escapeHtml(s.client_id)}" data-layer="b" width="480" height="270"></canvas>
         ${(!s.online) ? `<div class="pc-screen-lock-veil" style="color:var(--text-muted);background:rgba(8,12,24,0.82);">${U.icon("monitor", 24)}<span style="margin-top:4px;">Нет подключения</span></div>` : ""}
         ${(s.online && s.locked) ? `<div class="pc-screen-lock-veil">${U.icon("lock", 24)}<span>ЗАБЛОКИРОВАНО</span></div>` : ""}
       </div>
@@ -872,6 +1031,54 @@
     `;
   }
 
+  function updateCardMeta(s) {
+    const card = qs(`.pc-card[data-flip-key="${CSS.escape(s.client_id)}"]`);
+    if (!card) return;
+    const pingTxt = (s.online && s.last_ping_ms != null) ? `${s.last_ping_ms} мс` : "";
+    const verTxt = s.app_version ? `v${s.app_version}` : "";
+    const meta = qs(".pc-ver-ping", card);
+    if (meta) {
+      const spans = meta.querySelectorAll("span");
+      if (spans[0]) spans[0].textContent = verTxt;
+      if (spans[1]) spans[1].textContent = pingTxt;
+    }
+  }
+
+  function syncCardVeil(card, s) {
+    const wrap = qs(".pc-screen-wrap", card);
+    if (!wrap) return;
+    qsa(".pc-screen-lock-veil", wrap).forEach((el) => el.remove());
+    if (!s.online) {
+      wrap.insertAdjacentHTML("beforeend", `<div class="pc-screen-lock-veil" style="color:var(--text-muted);background:rgba(8,12,24,0.82);">${U.icon("monitor", 24)}<span style="margin-top:4px;">Нет подключения</span></div>`);
+    } else if (s.locked) {
+      wrap.insertAdjacentHTML("beforeend", `<div class="pc-screen-lock-veil">${U.icon("lock", 24)}<span>ЗАБЛОКИРОВАНО</span></div>`);
+    }
+  }
+
+  function syncCardActions(card, s) {
+    const acts = qs(".pc-actions", card);
+    if (!acts) return;
+    const wantOnline = !!s.online;
+    const hasOpen = !!qs("[data-card-open]", acts);
+    if (wantOnline === hasOpen && (!wantOnline || qs("[data-card-lock]", acts))) {
+      const lockBtn = qs("[data-card-lock]", acts);
+      if (lockBtn && wantOnline) {
+        lockBtn.classList.toggle("btn-success", !!s.locked);
+        lockBtn.classList.toggle("btn-danger", !s.locked);
+        lockBtn.title = s.locked ? "Разбанить" : "Забанить";
+        lockBtn.innerHTML = U.icon(s.locked ? "unlock" : "lock", 14);
+      }
+      return;
+    }
+    acts.innerHTML = s.online ? `
+        <button type="button" class="btn btn-icon sm" data-card-open="${U.escapeHtml(s.client_id)}" title="Открыть экран">${U.icon("maximize", 14)}</button>
+        <button type="button" class="btn btn-icon sm ${s.locked ? "btn-success" : "btn-danger"}" data-card-lock="${U.escapeHtml(s.client_id)}" title="${s.locked ? "Разбанить" : "Забанить"}">${U.icon(s.locked ? "unlock" : "lock", 14)}</button>
+      ` : `
+        <button type="button" class="btn btn-icon sm btn-danger" data-card-remove="${U.escapeHtml(s.client_id)}" title="Удалить из списка">${U.icon("trash", 14)}</button>
+      `;
+    bindCardActionButtons(card, s.client_id);
+  }
+
   function renderGrid(withFlip = false) {
     const grid = $("student-grid");
     const prev = withFlip ? U.captureRects(grid, ".pc-card") : null;
@@ -880,33 +1087,45 @@
     const existing = new Map();
     qsa(".pc-card", grid).forEach((el) => existing.set(el.dataset.flipKey, el));
     const keepIds = new Set(list.map((s) => s.client_id));
-    existing.forEach((el, id) => { if (!keepIds.has(id)) el.remove(); });
+    existing.forEach((el, id) => {
+      if (keepIds.has(id)) {
+        if (el._leaveTimer) { clearTimeout(el._leaveTimer); el._leaveTimer = 0; }
+        el.classList.remove("is-leaving");
+        return;
+      }
+      if (el.classList.contains("is-leaving")) return;
+      el.classList.add("is-leaving");
+      el._leaveTimer = setTimeout(() => { if (el.parentNode) el.remove(); }, 240);
+    });
 
-    const frag = document.createDocumentFragment();
     list.forEach((s, idx) => {
       let card = existing.get(s.client_id);
       if (!card) {
         card = document.createElement("article");
-        card.className = "pc-card";
+        card.className = "pc-card is-entering";
         card.dataset.flipKey = s.client_id;
         card.draggable = true;
-        card.style.animationDelay = `${Math.min(idx * 24, 220)}ms`;
+        card.style.animationDelay = `${Math.min(idx * 28, 240)}ms`;
         card.innerHTML = buildCardHtml(s);
         bindCardEvents(card, s.client_id);
+        card.addEventListener("animationend", () => card.classList.remove("is-entering"), { once: true });
+        grid.appendChild(card);
       } else {
-        const badges = qs(".pc-badges", card);
-        if (badges) badges.innerHTML = cardBadgesHtml(s);
-        const winEl = qs(".pc-win", card);
-        if (winEl) winEl.textContent = s.active_window || (s.online ? "Рабочий стол" : "Офлайн");
-        const nm = qs(".pc-name", card);
-        if (nm) nm.textContent = s.label;
-        bindCycleBtn(card, s.client_id);
+        renderCardInPlace(s);
       }
       card.classList.toggle("is-locked", s.online && s.locked);
       card.classList.toggle("is-offline", !s.online);
-      frag.appendChild(card);
     });
-    grid.appendChild(frag);
+
+    const current = qsa(".pc-card:not(.is-leaving)", grid);
+    const orderNow = current.map((el) => el.dataset.flipKey).join("|");
+    const orderNext = list.map((s) => s.client_id).join("|");
+    if (orderNow !== orderNext) {
+      list.forEach((s) => {
+        const card = existing.get(s.client_id) || qs(`.pc-card[data-flip-key="${CSS.escape(s.client_id)}"]`, grid);
+        if (card) grid.appendChild(card);
+      });
+    }
     if (withFlip) U.animateFlip(grid, ".pc-card", prev);
     if (PREVIEW_SCENE) paintAllPreviewCanvases();
     updateCounts();
@@ -919,26 +1138,30 @@
     card.classList.toggle("is-locked", s.online && s.locked);
     card.classList.toggle("is-offline", !s.online);
     const badges = qs(".pc-badges", card);
-    if (badges) badges.innerHTML = cardBadgesHtml(s);
+    const nextBadges = cardBadgesHtml(s);
+    if (badges && badges.dataset.sig !== nextBadges) {
+      badges.innerHTML = nextBadges;
+      badges.dataset.sig = nextBadges;
+    }
     const nm = qs(".pc-name", card);
-    if (nm) nm.textContent = s.label;
+    if (nm && nm.textContent !== s.label) nm.textContent = s.label;
     const winEl = qs(".pc-win", card);
-    if (winEl) winEl.textContent = s.active_window || (s.online ? "Рабочий стол" : "Офлайн");
-    const acts = qs(".pc-actions", card);
-    if (acts && s.online) {
-      acts.innerHTML = `
-        <button type="button" class="btn btn-icon sm" data-card-open="${U.escapeHtml(s.client_id)}" title="Открыть экран">${U.icon("maximize", 14)}</button>
-        <button type="button" class="btn btn-icon sm ${s.locked ? "btn-success" : "btn-danger"}" data-card-lock="${U.escapeHtml(s.client_id)}" title="${s.locked ? "Разбанить" : "Забанить"}">${U.icon(s.locked ? "unlock" : "lock", 14)}</button>
-      `;
+    const winTxt = s.active_window || (s.online ? "Рабочий стол" : "Офлайн");
+    if (winEl && winEl.textContent !== winTxt) {
+      winEl.textContent = winTxt;
+      winEl.title = s.active_window || "";
     }
-    const existingVeil = qs(".pc-screen-lock-veil", card);
-    if (s.online && s.locked && !existingVeil) {
-      const wrap = qs(".pc-screen-wrap", card);
-      if (wrap) wrap.insertAdjacentHTML("beforeend", `<div class="pc-screen-lock-veil">${U.icon("lock", 24)}<span>ЗАБЛОКИРОВАНО</span></div>`);
-    } else if ((!s.locked) && existingVeil && s.online) {
-      existingVeil.remove();
-    }
-    bindCardActionButtons(card, s.client_id);
+    const userEl = qs(".pc-user", card);
+    const userTxt = `${s.username || "user"} @ ${s.ip || "нет IP"}`;
+    if (userEl && userEl.textContent !== userTxt) userEl.textContent = userTxt;
+    updateCardMeta(s);
+    syncCardActions(card, s);
+    const veil = qs(".pc-screen-lock-veil", card);
+    const needOfflineVeil = !s.online;
+    const needLockVeil = s.online && s.locked;
+    const hasOfflineVeil = !!(veil && veil.textContent.includes("Нет подключения"));
+    const hasLockVeil = !!(veil && veil.textContent.includes("ЗАБЛОКИРОВАНО"));
+    if ((needOfflineVeil !== hasOfflineVeil) || (needLockVeil !== hasLockVeil)) syncCardVeil(card, s);
     bindCycleBtn(card, s.client_id);
   }
 
@@ -1725,7 +1948,7 @@
     state.hud.frames = 0;
     state.hud.fpsTick = performance.now();
 
-    $("remote-hud").classList.remove("hidden");
+    $("remote-hud").classList.remove("hidden", "is-leaving");
     $("hud-draw-bar").classList.add("hidden");
     $("hud-quality-pop").classList.add("hidden");
     $("hud-draw-toggle").classList.remove("btn-primary");
@@ -1770,7 +1993,12 @@
     $("hud-quality-pop").classList.add("hidden");
     if (state.hud.rafId) { cancelAnimationFrame(state.hud.rafId); state.hud.rafId = 0; }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    $("remote-hud").classList.add("hidden");
+    const hud = $("remote-hud");
+    hud.classList.add("is-leaving");
+    setTimeout(() => {
+      hud.classList.add("hidden");
+      hud.classList.remove("is-leaving");
+    }, 220);
   }
 
   // Pause ONLY keyboard/syskey forwarding when Teacher window loses OS focus
@@ -1968,7 +2196,6 @@
 
   function bindHudEvents() {
     $("hud-back-btn").addEventListener("click", closeRemoteHud);
-    $("hud-close-btn").addEventListener("click", closeRemoteHud);
     qsa("[data-hud-mode]").forEach((b) => b.addEventListener("click", () => setHudMode(b.dataset.hudMode)));
     $("hud-monitor").addEventListener("change", () => { state.hud.monitor = Number($("hud-monitor").value) || 1; pushHudScreenControl(); });
     $("hud-quality").addEventListener("change", () => {
@@ -2432,24 +2659,23 @@
     renderGrid(true);
     rpc("save_settings", { patch: { sort_mode: e.target.value } }).catch(() => {});
   });
+  $("grid-scale").addEventListener("pointerdown", () => $("grid-scale").closest(".size-control").classList.add("is-dragging"));
+  $("grid-scale").addEventListener("pointerup", () => $("grid-scale").closest(".size-control").classList.remove("is-dragging"));
   $("grid-scale").addEventListener("input", (e) => {
-    const idx = Number(e.target.value);
-    $("grid-scale-label").textContent = SCALE_LABELS[idx];
-    const grid = $("student-grid");
-    const prev = U.captureRects(grid, ".pc-card");
-    grid.className = `student-grid ${SCALE_MAP[idx]}`;
-    U.animateFlip(grid, ".pc-card", prev);
-    if (state.config) state.config.card_scale = idx;
-    rpc("save_settings", { patch: { card_scale: idx } }).catch(() => {});
+    queueGridScale(Number(e.target.value));
   });
   $("btn-check-updates").addEventListener("click", openUpdatesModal);
   $("update-pill").addEventListener("click", openUpdatesModal);
   $("btn-refresh-grid").addEventListener("click", async () => {
     const d = await rpc("get_bootstrap").catch(() => null);
     if (d && d.students) {
-      state.students.clear();
+      const nextIds = new Set(d.students.map((s) => s.client_id));
+      Array.from(state.students.keys()).forEach((id) => { if (!nextIds.has(id)) state.students.delete(id); });
       d.students.forEach((s) => state.students.set(s.client_id, s));
-      renderAll();
+      renderRooms();
+      renderGrid(true);
+      updateCounts();
+      populateTargetSelects();
       U.toast("Обновлено", `ПК в списке: ${d.students.length}`, "info", 1800);
     }
   });
@@ -2578,8 +2804,13 @@
     const kinds = { "pc-1": "blender", "pc-2": "sunset", "pc-3": "vscode", "pc-4": "blender", "pc-5": "sunset", "pc-6": "unity", "pc-7": "vscode", "pc-8": "sunset" };
     state.students.forEach((s) => {
       if (!s.online) return;
-      const cv = document.querySelector(`canvas[data-cid="${CSS.escape(s.client_id)}"]`);
-      if (cv) paintDesktopThumb(cv, kinds[s.client_id] || "sunset", s.active_window);
+      const wrap = cardThumbWrap(s.client_id);
+      const cv = wrap ? (qs("canvas.pc-thumb.is-front", wrap) || qs("canvas", wrap)) : document.querySelector(`canvas[data-cid="${CSS.escape(s.client_id)}"]`);
+      if (cv) {
+        paintDesktopThumb(cv, kinds[s.client_id] || "sunset", s.active_window);
+        cv.dataset.painted = "1";
+        cv.classList.add("is-front");
+      }
     });
   }
 
@@ -2615,14 +2846,14 @@
   }
 
   function handlePreviewRpc(method) {
-    if (method === "check_updates") return Promise.resolve({ ok: true, has_update: false, release: { tag_name: "v4.0.2", teacher_url: "https://example.com", student_url: "https://example.com" } });
+    if (method === "check_updates") return Promise.resolve({ ok: true, has_update: false, release: { tag_name: "v4.0.3", teacher_url: "https://example.com", student_url: "https://example.com" } });
     if (method === "list_teacher_monitors") return Promise.resolve({ ok: true, monitors: [{ index: 1, width: 2560, height: 1440 }] });
     if (method === "cycle_monitor") return Promise.resolve({ ok: true, active_monitor: 2 });
     return Promise.resolve({ ok: true, config_public: state.config, mcp_port: 45460, results: {} });
   }
 
   function initPreviewScene(scene) {
-    state.version = "4.0.2";
+    state.version = "4.0.3";
     state.localIps = ["192.168.0.10"];
     state.boundPort = 45455;
     state.mcpPort = 45460;
@@ -2635,7 +2866,7 @@
         { id: "DS", name: "DS", secret: "3D88-PL21-WQ9Z" },
       ],
       sort_mode: "natural",
-      card_scale: 1,
+      card_scale: 35,
       sidebar_width: 276,
       sidebar_collapsed: scene === "dashboard_collapsed",
       theme: scene === "dashboard_light" ? "light" : "dark",
@@ -2671,14 +2902,14 @@
       ],
     };
     const demoStudents = [
-      { client_id: "pc-1", hostname: "PC1", display_name: "VR1", label: "VR1", username: "VR.AR", ip: "192.168.0.5", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "заготовка.blend (Blender 5.0)", last_ping_ms: 1.4, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
-      { client_id: "pc-2", hostname: "PC2", display_name: "VR2", label: "VR2", username: "VR.AR", ip: "192.168.0.27", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "Рабочий стол", last_ping_ms: 2.1, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-3", hostname: "PC3", display_name: "VR3", label: "VR3", username: "VR.AR", ip: "192.168.0.61", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "main.rs (Visual Studio Code)", last_ping_ms: 1.8, active_monitor: 2, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
-      { client_id: "pc-4", hostname: "PC4", display_name: "VR4", label: "VR4", username: "VR.AR", ip: "192.168.0.29", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "ракета_12_группа.blend", last_ping_ms: 1.2, active_monitor: 1, monitors: [{ index: 1, width: 2560, height: 1440 }] },
-      { client_id: "pc-5", hostname: "PC5", display_name: "VR5", label: "VR5", username: "VR.AR", ip: "192.168.0.46", classroom_id: "VR", app_version: "4.0.2", online: true, locked: true, active_window: "Roblox Player", last_ping_ms: 2.5, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-6", hostname: "PC6", display_name: "VR6", label: "VR6", username: "VR.AR", ip: "192.168.0.49", classroom_id: "VR", app_version: "4.0.2", online: true, locked: false, active_window: "Unity 6 (VRScene.unity)", last_ping_ms: 1.7, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-1", hostname: "PC1", display_name: "VR1", label: "VR1", username: "VR.AR", ip: "192.168.0.5", classroom_id: "VR", app_version: "4.0.3", online: true, locked: false, active_window: "заготовка.blend (Blender 5.0)", last_ping_ms: 1.4, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
+      { client_id: "pc-2", hostname: "PC2", display_name: "VR2", label: "VR2", username: "VR.AR", ip: "192.168.0.27", classroom_id: "VR", app_version: "4.0.3", online: true, locked: false, active_window: "Рабочий стол", last_ping_ms: 2.1, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-3", hostname: "PC3", display_name: "VR3", label: "VR3", username: "VR.AR", ip: "192.168.0.61", classroom_id: "VR", app_version: "4.0.3", online: true, locked: false, active_window: "main.rs (Visual Studio Code)", last_ping_ms: 1.8, active_monitor: 2, monitors: [{ index: 1, width: 1920, height: 1080 }, { index: 2, width: 1920, height: 1080 }] },
+      { client_id: "pc-4", hostname: "PC4", display_name: "VR4", label: "VR4", username: "VR.AR", ip: "192.168.0.29", classroom_id: "VR", app_version: "4.0.3", online: true, locked: false, active_window: "ракета_12_группа.blend", last_ping_ms: 1.2, active_monitor: 1, monitors: [{ index: 1, width: 2560, height: 1440 }] },
+      { client_id: "pc-5", hostname: "PC5", display_name: "VR5", label: "VR5", username: "VR.AR", ip: "192.168.0.46", classroom_id: "VR", app_version: "4.0.3", online: true, locked: true, active_window: "Roblox Player", last_ping_ms: 2.5, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
+      { client_id: "pc-6", hostname: "PC6", display_name: "VR6", label: "VR6", username: "VR.AR", ip: "192.168.0.49", classroom_id: "VR", app_version: "4.0.3", online: true, locked: false, active_window: "Unity 6 (VRScene.unity)", last_ping_ms: 1.7, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
       { client_id: "pc-7", hostname: "PC7", display_name: "VR7", label: "VR7", username: "VR.AR", ip: "192.168.0.52", classroom_id: "VR", app_version: "3.5.5", online: true, locked: false, active_window: "index.html (VS Code)", last_ping_ms: 3.0, active_monitor: 1, monitors: [{ index: 1, width: 1920, height: 1080 }] },
-      { client_id: "pc-8", hostname: "PC8", display_name: "VR8", label: "VR8", username: "VR.AR", ip: "192.168.0.58", classroom_id: "VR", app_version: "4.0.2", online: false, locked: false, active_window: "Нет подключения", last_ping_ms: null, active_monitor: 1, monitors: [] },
+      { client_id: "pc-8", hostname: "PC8", display_name: "VR8", label: "VR8", username: "VR.AR", ip: "192.168.0.58", classroom_id: "VR", app_version: "4.0.3", online: false, locked: false, active_window: "Нет подключения", last_ping_ms: null, active_monitor: 1, monitors: [] },
     ];
     demoStudents.forEach((s) => state.students.set(s.client_id, s));
     state.activeRoomFilter = "VR";

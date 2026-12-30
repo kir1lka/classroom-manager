@@ -25,7 +25,7 @@
         </div>
         <div>
           <h1 id="auth-title">Classroom Manager</h1>
-          <p id="auth-subtitle" class="muted">Liquid Glass Edition, v4.0.2</p>
+          <p id="auth-subtitle" class="muted">Liquid Glass Edition, v4.0.3</p>
         </div>
       </div>
 
@@ -100,7 +100,7 @@
         <div class="brand-text sb-hide">
           <div class="brand-name">Classroom</div>
           <div class="brand-meta">
-            <span id="app-version-pill" class="ver-pill">v4.0.2</span>
+            <span id="app-version-pill" class="ver-pill">v4.0.3</span>
             <button id="update-pill" class="update-pill hidden" type="button" title="Доступно обновление">
               <span class="update-dot"></span>
               <span id="update-pill-text">Обновить</span>
@@ -257,7 +257,7 @@
               <option value="ip">По IP-адресу</option>
             </select>
             <div class="size-control" title="Размер карточек">
-              <input id="grid-scale" class="slider" type="range" min="0" max="3" step="1" value="1" />
+              <input id="grid-scale" class="slider" type="range" min="0" max="100" step="1" value="35" />
               <span id="grid-scale-label" class="size-tag">M</span>
             </div>
             <button id="btn-check-updates" class="btn btn-sm" type="button" title="Проверить обновления и версии учеников">
@@ -271,7 +271,7 @@
         </header>
 
         <div id="grid-scroll" class="grid-scroll">
-          <div id="student-grid" class="student-grid size-m"></div>
+          <div id="student-grid" class="student-grid"></div>
           <div id="grid-empty" class="empty-state glass glass-card hidden">
             <div class="empty-icon" data-icon="monitor"></div>
             <h3>Пока нет подключённых ПК</h3>
@@ -518,10 +518,6 @@
         <button id="hud-lock-btn" class="btn btn-danger btn-sm" type="button">Забанить</button>
         <button id="hud-power-btn" class="btn btn-icon sm" type="button" title="Питание этого ПК"></button>
         <button id="hud-fs-btn" class="btn btn-icon sm" type="button" title="Полный экран (F11)"></button>
-        <button id="hud-close-btn" class="btn btn-sm hud-exit-btn" type="button" title="Выйти в главный экран (Esc)">
-          <span data-icon="x"></span>
-          <span>Выйти</span>
-        </button>
       </div>
     </div>
 

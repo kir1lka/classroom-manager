@@ -15,6 +15,8 @@ fn main() {
     println!("cargo:rerun-if-changed={}", teacher_src.display());
     println!("cargo:rerun-if-changed={}", student_src.display());
     println!("cargo:rerun-if-changed={}", fw_src.display());
+    println!("cargo:rerun-if-changed={}", repo_root.join("assets").join("teacher_icon.png").display());
+    println!("cargo:rerun-if-changed={}", repo_root.join("assets").join("student_icon.png").display());
 
     // Copy real EXEs if built, otherwise emit empty placeholders so `cargo test --workspace` works cleanly.
     let copy_or_stub = |src: &PathBuf, dst_name: &str| {

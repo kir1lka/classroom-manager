@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Установщик — Classroom Manager v4.0.0</title>
+  <title>Установщик — Classroom Manager v4.0.3</title>
   <style>/*__LIQUID_GLASS_CSS__*/</style>
   <style>
     /* STRICT DARK LIQUID GLASS INSTALLER — NO THEME TOGGLE */
@@ -28,10 +28,16 @@
     .brand-orb {
       width: 44px; height: 44px;
       border-radius: 14px;
+      overflow: hidden;
       display: flex; align-items: center; justify-content: center;
-      background: linear-gradient(135deg, #0A84FF 0%, #BF5AF2 100%);
-      box-shadow: 0 10px 26px rgba(10, 132, 255, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.42);
-      color: #fff; font-weight: 900; font-size: 16px; flex-shrink: 0;
+      background: transparent;
+      box-shadow: 0 10px 26px rgba(10, 132, 255, 0.42);
+      flex-shrink: 0;
+    }
+    .brand-orb img {
+      width: 100%; height: 100%;
+      object-fit: cover;
+      display: block;
     }
     .brand-title { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
     .brand-sub { font-size: 11px; color: var(--text-muted); margin-top: 3px; font-family: var(--font-mono); }
@@ -105,7 +111,12 @@
       width: 38px; height: 38px; border-radius: 11px;
       background: var(--accent-soft); color: var(--accent-bright);
       display: flex; align-items: center; justify-content: center;
+      overflow: hidden;
     }
+    .role-ic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .role-ic.pair { gap: 0; background: transparent; width: 52px; }
+    .role-ic.pair img { width: 28px; height: 28px; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.28); }
+    .role-ic.pair img + img { margin-left: -8px; }
     .role-name { font-size: 14.5px; font-weight: 800; }
     .role-desc { font-size: 12px; color: var(--text-muted); line-height: 1.42; }
 
@@ -186,10 +197,12 @@
     <!-- LEFT DARK GLASS NAVIGATION (NO THEME TOGGLE) -->
     <aside class="setup-side glass glass-sidebar">
       <div class="brand">
-        <div class="brand-orb">CM</div>
+        <div class="brand-orb">
+          <img src="data:image/png;base64,__TEACHER_ICON_PNG__" alt="Classroom Manager" />
+        </div>
         <div>
           <div class="brand-title">Classroom Manager</div>
-          <div class="brand-sub" id="setup-version">Установщик v4.0.2</div>
+          <div class="brand-sub" id="setup-version">Установщик v4.0.3</div>
         </div>
       </div>
 
@@ -224,22 +237,25 @@
             <h1>Мастер установки</h1>
             <p>Выберите роль компьютера — всё необходимое настроится за один клик</p>
           </div>
-          <span class="badge badge-accent">Rust v4.0.2</span>
+          <span class="badge badge-accent">Rust v4.0.3</span>
         </div>
 
         <div class="role-grid" id="role-grid">
           <div class="role-card active" data-role="teacher">
-            <div class="role-ic" data-ic="monitor"></div>
+            <div class="role-ic"><img src="data:image/png;base64,__TEACHER_ICON_PNG__" alt="Учитель" /></div>
             <div class="role-name">ПК Учителя</div>
             <div class="role-desc">Панель управления экранами, 60 FPS, раздача файлов, демонстрация и MCP-сервер.</div>
           </div>
           <div class="role-card" data-role="student">
-            <div class="role-ic" data-ic="users"></div>
+            <div class="role-ic"><img src="data:image/png;base64,__STUDENT_ICON_PNG__" alt="Ученик" /></div>
             <div class="role-name">ПК Ученика</div>
             <div class="role-desc">Лёгкий фоновый агент с автозапуском, блокировкой экрана и курсором препода.</div>
           </div>
           <div class="role-card" data-role="both">
-            <div class="role-ic" data-ic="sparkle"></div>
+            <div class="role-ic pair">
+              <img src="data:image/png;base64,__TEACHER_ICON_PNG__" alt="Учитель" />
+              <img src="data:image/png;base64,__STUDENT_ICON_PNG__" alt="Ученик" />
+            </div>
             <div class="role-name">Полный комплект</div>
             <div class="role-desc">Оба приложения на одном компьютере для тестирования или универсального зала.</div>
           </div>
@@ -296,7 +312,7 @@
           <div style="display:flex;align-items:center;gap:12px;">
             <button id="btn-install" class="btn btn-primary btn-lg" type="button" style="flex:1;">
               <span data-ic="download"></span>
-              <span>Установить Classroom Manager v4.0.2</span>
+              <span>Установить Classroom Manager v4.0.3</span>
             </button>
           </div>
 

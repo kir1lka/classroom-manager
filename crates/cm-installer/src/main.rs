@@ -18,11 +18,18 @@ use wry::{WebContext, WebViewBuilder};
 const INSTALLER_HTML: &str = include_str!("../../../web/installer/index.html");
 const LIQUID_GLASS_CSS: &str = include_str!("../../../web/shared/liquid_glass.css");
 const UI_KIT_JS: &str = include_str!("../../../web/shared/ui_kit.js");
+const TEACHER_ICON_PNG: &[u8] = include_bytes!("../../../assets/teacher_icon.png");
+const STUDENT_ICON_PNG: &[u8] = include_bytes!("../../../assets/student_icon.png");
 
 fn build_html() -> String {
+    use base64::Engine;
+    let teacher_b64 = base64::engine::general_purpose::STANDARD.encode(TEACHER_ICON_PNG);
+    let student_b64 = base64::engine::general_purpose::STANDARD.encode(STUDENT_ICON_PNG);
     INSTALLER_HTML
         .replace("/*__LIQUID_GLASS_CSS__*/", LIQUID_GLASS_CSS)
         .replace("/*__UI_KIT_JS__*/", UI_KIT_JS)
+        .replace("__TEACHER_ICON_PNG__", &teacher_b64)
+        .replace("__STUDENT_ICON_PNG__", &student_b64)
 }
 
 #[derive(Debug)]

@@ -63,14 +63,9 @@ pub fn config_public(c: &TeacherConfig) -> Value {
         "ip" | "ip_asc" => "ip",
         _ => "natural",
     };
-    let card_scale = if cfg.grid_card_width <= 250 {
-        0
-    } else if cfg.grid_card_width <= 360 {
-        1
-    } else if cfg.grid_card_width <= 450 {
-        2
-    } else {
-        3
+    let card_scale = {
+        let w = cfg.grid_card_width.clamp(220, 520);
+        (((w - 220) as f64 / 300.0) * 100.0).round() as u64
     };
     let room_key = cfg.classroom_id.clone();
     let card_order = cfg
@@ -463,12 +458,17 @@ async fn dispatch_rpc(st: &BridgeState, method: &str, body: &Value) -> Result<Va
                         _ => "natural_asc".into(),
                     };
                 }
-                if let Some(v) = patch.get("card_scale").and_then(|x| x.as_u64()) {
-                    c.grid_card_width = match v {
-                        0 => 240,
-                        1 => 326,
-                        2 => 420,
-                        _ => 520,
+                if let Some(v) = patch.get("card_scale").and_then(|x| x.as_u64().or_else(|| x.as_f64().map(|n| n.round() as u64))) {
+                    c.grid_card_width = if v <= 3 {
+                        match v {
+                            0 => 240,
+                            1 => 326,
+                            2 => 420,
+                            _ => 520,
+                        }
+                    } else {
+                        let t = (v.min(100) as f64) / 100.0;
+                        (220.0 + t * 300.0).round() as u32
                     };
                 }
                 if let Some(arr) = patch.get("card_order").and_then(|x| x.as_array()) {
